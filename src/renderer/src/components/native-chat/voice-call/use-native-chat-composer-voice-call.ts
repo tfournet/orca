@@ -22,7 +22,13 @@ export function useNativeChatComposerVoiceCall({
   send: () => void
 }): BotVoiceCall | null {
   const bot = useBotForWorkspace(useNativeChatTabOwnerWorktreeId(tabId ?? ''))
-  const call = useBotVoiceCall({ messages: messages ?? NO_MESSAGES, isWorking, textareaRef, send })
+  const call = useBotVoiceCall({
+    messages: messages ?? NO_MESSAGES,
+    isWorking,
+    textareaRef,
+    send,
+    botName: bot?.name ?? null
+  })
   const offered = bot !== null && messages !== undefined && !call.unavailable
   // A call already on keeps its bar so it can be ended even if the chat stops offering calls.
   return offered || call.phase !== 'off' ? call : null

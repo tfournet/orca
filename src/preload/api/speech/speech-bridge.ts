@@ -3,6 +3,9 @@ import type { DictationCleanupResult } from '../../../shared/speech/dictation/di
 import { ipcRenderer } from 'electron'
 import type {
   DictationContext,
+  GeminiTtsAudioChunkEvent,
+  GeminiTtsStreamEndEvent,
+  GeminiTtsSynthesizeRequest,
   OpenAiCompatibleSpeechProvider,
   OpenAiCompatibleSpeechProviderSummary,
   SpeechAudioPortMessage,
@@ -154,5 +157,21 @@ export const speechApi = {
       callback(data)
     ipcRenderer.on('speech:error', listener)
     return () => ipcRenderer.removeListener('speech:error', listener)
+  },
+  startGeminiTts: (request: GeminiTtsSynthesizeRequest): Promise<void> =>
+    ipcRenderer.invoke('speech:startGeminiTts', request),
+  cancelGeminiTts: (requestId: string): Promise<void> =>
+    ipcRenderer.invoke('speech:cancelGeminiTts', requestId),
+  onGeminiTtsChunk: (callback: (data: GeminiTtsAudioChunkEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: GeminiTtsAudioChunkEvent): void =>
+      callback(data)
+    ipcRenderer.on('speech:geminiTtsChunk', listener)
+    return () => ipcRenderer.removeListener('speech:geminiTtsChunk', listener)
+  },
+  onGeminiTtsEnd: (callback: (data: GeminiTtsStreamEndEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: GeminiTtsStreamEndEvent): void =>
+      callback(data)
+    ipcRenderer.on('speech:geminiTtsEnd', listener)
+    return () => ipcRenderer.removeListener('speech:geminiTtsEnd', listener)
   }
 } satisfies PreloadApi['speech']

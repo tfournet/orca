@@ -18,7 +18,7 @@ import { readReplySpeech, subscribeReplySpeech } from './reply-speech-player'
 import {
   readReplySpeechVoice,
   speakText,
-  useSpeechVoices,
+  useReplySpeechAvailable,
   type SpeechPlayback
 } from './voice-call-speech-playback'
 
@@ -76,16 +76,18 @@ export function useBotVoiceCall({
   messages,
   isWorking,
   textareaRef,
-  send
+  send,
+  botName
 }: {
   messages: readonly NativeChatMessage[]
   isWorking: boolean
   textareaRef: RefObject<NativeChatComposerInput | null>
   send: () => void
+  botName?: string | null
 }): BotVoiceCall {
   const [phase, setPhase] = useState<BotVoiceCallPhase>('off')
   const [muted, setMuted] = useState(false)
-  const voices = useSpeechVoices()
+  const canSpeak = useReplySpeechAvailable()
   // Still turning the user's words into text: the send waits for it.
   const transcribing = useAppStore((store) => store.dictationState === 'stopping')
   const playbackRef = useRef<SpeechPlayback | null>(null)
@@ -195,8 +197,8 @@ export function useBotVoiceCall({
 
   const speak = useEffectEvent((reply: { key: string; text: string }) => {
     setPhase('speaking')
-    const { voice, rate } = readReplySpeechVoice()
-    const playback = speakText(reply.key, reply.text, voice, rate)
+    const { voice, rate, provider } = readReplySpeechVoice()
+    const playback = speakText(reply.key, reply.text, voice, rate, { provider, botName })
     playbackRef.current = playback
     void playback.done.then((how) => {
       if (playbackRef.current !== playback) {
@@ -259,7 +261,7 @@ export function useBotVoiceCall({
   })
   useEffect(() => () => endOnLeave(), [])
 
-  const unavailable = voices.length === 0
+  const unavailable = !canSpeak
   return useMemo(
     () => ({ phase, muted, unavailable, start, end, toggleMute, skipSpeaking }),
     [phase, muted, unavailable, start, end, toggleMute, skipSpeaking]

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   automaticSpeechVoice,
+  isReplySpeechAvailable,
   resolveReplySpeech,
   speechVoicesForPicker,
   type SpeechVoiceInfo
@@ -54,11 +55,13 @@ describe('resolveReplySpeech', () => {
     const saved = { callReplyVoice: 'Albert', callReplyRate: 1.25 }
     expect(resolveReplySpeech(MAC_VOICES, saved, 'en')).toEqual({
       voice: MAC_VOICES[1],
-      rate: 1.25
+      rate: 1.25,
+      provider: 'system'
     })
     expect(resolveReplySpeech(MAC_VOICES, { callReplyVoice: 'Gone' }, 'en').voice?.name).toBe(
       'Samantha'
     )
+    expect(resolveReplySpeech([], { provider: 'gemini' }, 'en').provider).toBe('gemini')
   })
 
   it('speaks in the dictation language, or the app language when dictation detects it', () => {
@@ -68,5 +71,14 @@ describe('resolveReplySpeech', () => {
     expect(resolveReplySpeech(MAC_VOICES, { dictationLanguage: 'auto' }, 'fr').voice?.name).toBe(
       'Amélie'
     )
+  })
+})
+
+describe('isReplySpeechAvailable (Linux empty-voices readiness)', () => {
+  it('treats empty speechSynthesis voices as unavailable in system mode but ready in gemini mode', () => {
+    expect(isReplySpeechAvailable([], undefined)).toBe(false)
+    expect(isReplySpeechAvailable([], { provider: 'system' })).toBe(false)
+    expect(isReplySpeechAvailable([], { provider: 'gemini' })).toBe(true)
+    expect(isReplySpeechAvailable(MAC_VOICES, { provider: 'system' })).toBe(true)
   })
 })

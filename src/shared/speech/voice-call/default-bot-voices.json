@@ -1,0 +1,50 @@
+{
+  "defaultVoice": {
+    "voice": "Zephyr"
+  },
+  "botVoices": {
+    "Bruce · Bug Hunter": {
+      "voice": "Sadaltager",
+      "style": "calm, methodical and dry, like reading lab notes"
+    },
+    "Stephen · QA": {
+      "voice": "Charon",
+      "style": "calm, exact and a little wry; measured pace"
+    },
+    "Wanda · Code Health": {
+      "voice": "Achernar",
+      "style": "quiet, soft and precise; unhurried, exact numbers"
+    },
+    "Natasha · PR Reviewer": {
+      "voice": "Kore",
+      "style": "calm, cool and direct; surgical, no fluff"
+    },
+    "Peggy · Feature Architect": {
+      "voice": "Gacrux",
+      "style": "assured, articulate and composed; crisp British delivery, plain and persuasive"
+    },
+    "Pepper · Rules Keeper": {
+      "voice": "Erinome",
+      "style": "composed, polished and precise; efficient chief-of-staff"
+    },
+    "Darcy · Relay": {
+      "voice": "Despina",
+      "style": "calm, exact and dry; brief, businesslike liaison"
+    },
+    "Agatha · Flake Hunter": {
+      "voice": "Sulafat",
+      "style": "knowing and sly, warm with a playful edge; unhurried"
+    },
+    "Tony · Builder": {
+      "voice": "Orus",
+      "style": "cocky, fast-talking and upbeat, with a grin; confident showman",
+      "todo": "TODO: placeholder voice — Tim rejected Puck; replace in config once decided"
+    },
+    "Fury": {
+      "voice": "Fenrir",
+      "style": "dry, gruff and unhurried; calm authority, no panic",
+      "aliases": ["Nick Fury · Lane Manager"],
+      "todo": "TODO: placeholder voice — Tim rejected Algenib; replace in config once decided"
+    }
+  }
+}

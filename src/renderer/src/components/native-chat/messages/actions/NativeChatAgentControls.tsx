@@ -15,6 +15,7 @@ export function NativeChatAgentControls({
   onScrollToTop,
   action,
   readAloud = false,
+  botName,
   className
 }: {
   markdown: string
@@ -26,6 +27,8 @@ export function NativeChatAgentControls({
   action?: React.ReactNode
   /** Offers Read aloud beside Copy: a bot chat's finished replies. */
   readAloud?: boolean
+  /** Bot display name for per-bot voice selection (Gemini TTS). */
+  botName?: string | null
   className?: string
 }): React.JSX.Element {
   const t = useTranslate()
@@ -51,6 +54,7 @@ export function NativeChatAgentControls({
         <NativeChatReadAloudControls
           messageId={messageId}
           markdown={withoutNativeChatVisualDirectiveLines(markdown)}
+          botName={botName}
         />
       ) : null}
       {messageId && markdown.length > 0 ? (

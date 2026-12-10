@@ -1,9 +1,15 @@
-import { useId } from 'react'
+import { useEffect, useId } from 'react'
 import { Play, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { VoiceSettings } from '../../../../../shared/speech/speech-types'
+import type { VoiceProvider, VoiceSettings } from '../../../../../shared/speech/speech-types'
+import {
+  DEFAULT_GEMINI_BWS_SECRET_NAME,
+  getDefaultBotVoicesConfig,
+  resolveVoiceProvider
+} from '../../../../../shared/speech/voice-call/bot-voice-config'
 import { useTranslate } from '@/i18n/use-translate'
 import { Button } from '../../ui/button'
+import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { SettingsRow } from '../form-controls/SettingsFormControls'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
@@ -15,6 +21,7 @@ import {
 import {
   automaticSpeechVoice,
   hasNaturalSpeechVoice,
+  isReplySpeechAvailable,
   replySpeechLanguage,
   DEFAULT_REPLY_SPEECH_RATE,
   speechVoicesForPicker
@@ -29,7 +36,7 @@ const AUTO_VOICE = 'auto'
 const PREVIEW_KEY = 'voice-settings-preview'
 const RATE_CHOICES = [0.75, 1, 1.25, 1.5] as const
 
-/** How a bot voice call speaks its replies: which system voice, and how fast. */
+/** How a bot voice call speaks its replies: provider (system or Gemini TTS), voice, and speed. */
 export function VoiceCallSettings({
   voiceSettings,
   onUpdateVoiceSettings
@@ -38,19 +45,27 @@ export function VoiceCallSettings({
   onUpdateVoiceSettings: (updates: Partial<VoiceSettings>) => void
 }): React.JSX.Element {
   const t = useTranslate()
+  const providerLabelId = useId()
   const voiceLabelId = useId()
+  const geminiVoiceLabelId = useId()
+  const geminiSecretLabelId = useId()
   const rateLabelId = useId()
   const { i18n } = useTranslation()
   const voices = useSpeechVoices()
+  const provider = resolveVoiceProvider(voiceSettings)
+  const isGemini = provider === 'gemini'
+  const speechReady = isReplySpeechAvailable(voices, voiceSettings)
   const appLanguage = i18n.resolvedLanguage ?? i18n.language
   const language = replySpeechLanguage(voiceSettings, appLanguage)
   const automatic = automaticSpeechVoice(voices, language)
+  const defaultBotVoices = getDefaultBotVoicesConfig()
   // A saved rate between the choices shows as the nearest one.
   const savedRate = voiceSettings.callReplyRate ?? DEFAULT_REPLY_SPEECH_RATE
   const rate = RATE_CHOICES.reduce((best, choice) =>
     Math.abs(choice - savedRate) < Math.abs(best - savedRate) ? choice : best
   )
   const saved = voices.some((voice) => voice.voiceURI === voiceSettings.callReplyVoice)
+  useEffect(() => () => stopReplySpeech(PREVIEW_KEY), [])
   const previewing = useReplySpeech().key === PREVIEW_KEY
   const previewLabel = previewing
     ? t('components.settings.voice.call.stopPreview', 'Stop preview')
@@ -69,7 +84,8 @@ export function VoiceCallSettings({
         'Hi! This is how I will read my replies to you.'
       ),
       voice,
-      previewRate
+      previewRate,
+      { provider }
     )
   }
 
@@ -82,75 +98,177 @@ export function VoiceCallSettings({
       )}
     >
       <SettingsRow
-        label={t('components.settings.voice.call.voice', 'Reply voice')}
+        label={t('components.settings.voice.call.provider', 'Speech provider')}
         description={
-          voices.length === 0
+          isGemini
             ? t(
-                'components.settings.voice.call.noVoices',
-                'This computer offers no system voices, so voice calls are off.'
+                'components.settings.voice.call.providerGeminiDescription',
+                'Sends reply text to Google to generate per-bot voices. Falls back to installed system voices if Gemini fails.'
               )
-            : hasNaturalSpeechVoice(voices, language)
-              ? t(
-                  'components.settings.voice.call.voiceShort',
-                  'A system voice. Automatic picks one for your dictation language.'
-                )
-              : t(
-                  'components.settings.voice.call.getBetterVoices',
-                  'For a more natural voice, download a Premium or Enhanced one in System Settings > Accessibility > Spoken Content > System Voice > Manage Voices.'
-                )
+            : t(
+                'components.settings.voice.call.providerSystemDescription',
+                'Uses voices installed on this computer.'
+              )
         }
-        labelId={voiceLabelId}
+        labelId={providerLabelId}
         control={
-          <div className="flex items-center gap-1">
-            <Select
-              disabled={voices.length === 0}
-              value={saved ? voiceSettings.callReplyVoice : AUTO_VOICE}
-              onValueChange={(value) =>
-                onUpdateVoiceSettings({
-                  callReplyVoice: value === AUTO_VOICE ? undefined : value
-                })
-              }
-            >
-              <SelectTrigger size="sm" className="min-w-44" aria-labelledby={voiceLabelId}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={AUTO_VOICE}>
-                  {automatic
-                    ? t('components.settings.voice.call.automaticNamed', 'Automatic ({{name}})', {
-                        name: automatic.name
-                      })
-                    : t('components.settings.voice.call.automatic', 'Automatic')}
-                </SelectItem>
-                {/* Best first; macOS's joke voices (Albert, Zarvox, ...) last. */}
-                {speechVoicesForPicker(voices).map((voice) => (
-                  <SelectItem key={voice.voiceURI} value={voice.voiceURI}>
-                    {`${voice.name} (${voice.lang})`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={voices.length === 0}
-              aria-label={previewLabel}
-              title={previewLabel}
-              onClick={togglePreview}
-            >
-              {previewing ? <Square className="size-3.5" /> : <Play className="size-3.5" />}
-            </Button>
-          </div>
+          <Select
+            value={provider}
+            onValueChange={(value) =>
+              onUpdateVoiceSettings({
+                provider: (value === 'gemini' ? 'gemini' : 'system') satisfies VoiceProvider
+              })
+            }
+          >
+            <SelectTrigger size="sm" className="min-w-44" aria-labelledby={providerLabelId}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="system">
+                {t('components.settings.voice.call.providerSystem', 'System voice')}
+              </SelectItem>
+              <SelectItem value="gemini">
+                {t('components.settings.voice.call.providerGemini', 'Gemini TTS')}
+              </SelectItem>
+            </SelectContent>
+          </Select>
         }
       />
+      {isGemini ? (
+        <>
+          <SettingsRow
+            label={t('components.settings.voice.call.geminiDefaultVoice', 'Fallback voice')}
+            description={t(
+              'components.settings.voice.call.geminiDefaultVoiceDescription',
+              'Used when a bot is not listed in bot-voices config. Per-bot voices are configured in settings or bot-voices.json.'
+            )}
+            labelId={geminiVoiceLabelId}
+            control={
+              <div className="flex items-center gap-1">
+                <Input
+                  aria-labelledby={geminiVoiceLabelId}
+                  density="compact"
+                  className="w-44"
+                  placeholder={defaultBotVoices.defaultVoice.voice}
+                  value={voiceSettings.defaultVoice?.voice ?? ''}
+                  onChange={(event) => {
+                    const nextVoice = event.target.value.trim()
+                    onUpdateVoiceSettings({
+                      defaultVoice: nextVoice
+                        ? { ...voiceSettings.defaultVoice, voice: nextVoice }
+                        : undefined
+                    })
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={previewLabel}
+                  title={previewLabel}
+                  onClick={togglePreview}
+                >
+                  {previewing ? <Square className="size-3.5" /> : <Play className="size-3.5" />}
+                </Button>
+              </div>
+            }
+          />
+          <SettingsRow
+            label={t('components.settings.voice.call.geminiSecretName', 'Bitwarden secret name')}
+            description={t(
+              'components.settings.voice.call.geminiSecretNameDescription',
+              'Read at runtime via bws in the main process; the key is never stored in settings or sent to the renderer.'
+            )}
+            labelId={geminiSecretLabelId}
+            control={
+              <Input
+                aria-labelledby={geminiSecretLabelId}
+                variant="code"
+                density="compact"
+                className="w-56"
+                placeholder={DEFAULT_GEMINI_BWS_SECRET_NAME}
+                value={voiceSettings.geminiBwsSecretName ?? ''}
+                onChange={(event) =>
+                  onUpdateVoiceSettings({
+                    geminiBwsSecretName: event.target.value.trim() || undefined
+                  })
+                }
+              />
+            }
+          />
+        </>
+      ) : (
+        <SettingsRow
+          label={t('components.settings.voice.call.voice', 'Reply voice')}
+          description={
+            voices.length === 0
+              ? t(
+                  'components.settings.voice.call.noVoices',
+                  'This computer offers no system voices, so voice calls are off.'
+                )
+              : hasNaturalSpeechVoice(voices, language)
+                ? t(
+                    'components.settings.voice.call.voiceShort',
+                    'A system voice. Automatic picks one for your dictation language.'
+                  )
+                : t(
+                    'components.settings.voice.call.getBetterVoices',
+                    'For a more natural voice, download a Premium or Enhanced one in System Settings > Accessibility > Spoken Content > System Voice > Manage Voices.'
+                  )
+          }
+          labelId={voiceLabelId}
+          control={
+            <div className="flex items-center gap-1">
+              <Select
+                disabled={voices.length === 0}
+                value={saved ? voiceSettings.callReplyVoice : AUTO_VOICE}
+                onValueChange={(value) =>
+                  onUpdateVoiceSettings({
+                    callReplyVoice: value === AUTO_VOICE ? undefined : value
+                  })
+                }
+              >
+                <SelectTrigger size="sm" className="min-w-44" aria-labelledby={voiceLabelId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={AUTO_VOICE}>
+                    {automatic
+                      ? t('components.settings.voice.call.automaticNamed', 'Automatic ({{name}})', {
+                          name: automatic.name
+                        })
+                      : t('components.settings.voice.call.automatic', 'Automatic')}
+                  </SelectItem>
+                  {/* Best first; macOS's joke voices (Albert, Zarvox, ...) last. */}
+                  {speechVoicesForPicker(voices).map((voice) => (
+                    <SelectItem key={voice.voiceURI} value={voice.voiceURI}>
+                      {`${voice.name} (${voice.lang})`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={voices.length === 0}
+                aria-label={previewLabel}
+                title={previewLabel}
+                onClick={togglePreview}
+              >
+                {previewing ? <Square className="size-3.5" /> : <Play className="size-3.5" />}
+              </Button>
+            </div>
+          }
+        />
+      )}
       <SettingsRow
         label={t('components.settings.voice.call.rate', 'Speaking speed')}
         description={t('components.settings.voice.call.rateShort', 'How fast replies are read.')}
         labelId={rateLabelId}
         control={
           <Select
-            disabled={voices.length === 0}
+            disabled={!speechReady}
             value={String(rate)}
             onValueChange={(value) => onUpdateVoiceSettings({ callReplyRate: Number(value) })}
           >

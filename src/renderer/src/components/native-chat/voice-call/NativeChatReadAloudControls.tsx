@@ -1,5 +1,5 @@
 import { Pause, Play, Square, Volume2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { voiceCallSpokenText } from '../../../../../shared/speech/voice-call/voice-call-spoken-text'
@@ -10,7 +10,7 @@ import {
   stopReplySpeech,
   useReplySpeech
 } from './reply-speech-player'
-import { readReplySpeechVoice, useSpeechVoices } from './voice-call-speech-playback'
+import { readReplySpeechVoice, useReplySpeechAvailable } from './voice-call-speech-playback'
 
 // The same look as Copy beside it.
 const ROW_ACTION_CLASS =
@@ -43,17 +43,29 @@ function RowAction({
 /** A reply's read-aloud controls: Read aloud, or Pause/Resume and Stop while this reply is being read (by these controls or a voice call). */
 export function NativeChatReadAloudControls({
   messageId,
-  markdown
+  markdown,
+  botName
 }: {
   messageId: string
   /** The reply without its directive lines (::orca-visual and the like), which mean nothing spoken. */
   markdown: string
+  /** Bot display name for per-bot voice selection. */
+  botName?: string | null
 }): React.JSX.Element | null {
   const t = useTranslate()
   const speech = useReplySpeech()
-  const hasVoices = useSpeechVoices().length > 0
+  const canSpeak = useReplySpeechAvailable()
+  const ownPlayback = useRef<Promise<unknown> | null>(null)
+  useEffect(
+    () => () => {
+      if (ownPlayback.current) {
+        stopReplySpeech(messageId)
+      }
+    },
+    [messageId]
+  )
   const spoken = useMemo(() => voiceCallSpokenText(markdown), [markdown])
-  if (!hasVoices || !spoken) {
+  if (!canSpeak || !spoken) {
     return null
   }
   const mine = speech.key === messageId ? speech.status : 'idle'
@@ -62,8 +74,14 @@ export function NativeChatReadAloudControls({
       <RowAction
         label={t('components.native-chat.readAloud.play', 'Read aloud')}
         onClick={() => {
-          const { voice, rate } = readReplySpeechVoice()
-          void playReplySpeech(messageId, spoken, voice, rate)
+          const { voice, rate, provider } = readReplySpeechVoice()
+          const playback = playReplySpeech(messageId, spoken, voice, rate, { provider, botName })
+          ownPlayback.current = playback
+          void playback.finally(() => {
+            if (ownPlayback.current === playback) {
+              ownPlayback.current = null
+            }
+          })
         }}
       >
         <Volume2 className="size-3.5" />

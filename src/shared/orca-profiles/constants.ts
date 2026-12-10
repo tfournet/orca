@@ -14,6 +14,10 @@ import type { WorkspaceSessionState } from '../workspace-session/workspace-sessi
 import { EMPTY_CODEX_RESET_CREDIT_ATTEMPT_LEDGER } from '../agent-accounts/codex/codex-reset-credit-attempt-ledger'
 import { DEFAULT_STATUS_BAR_ITEMS } from '../status-bar/status-bar-defaults'
 import type { VoiceSettings } from '../speech/speech-types'
+import {
+  DEFAULT_GEMINI_BWS_SECRET_NAME,
+  DEFAULT_VOICE_PROVIDER
+} from '../speech/voice-call/bot-voice-config'
 import { DICTATION_LANGUAGE_AUTO } from '../speech/models/dictation-language'
 import { DEFAULT_UNLOAD_MODEL_AFTER_MINUTES } from '../speech/models/voice-model-unload'
 import { cloneDefaultWorkspaceStatuses } from '../workspace/status/workspace-statuses'
@@ -81,7 +85,9 @@ export function getDefaultVoiceSettings(): VoiceSettings {
     openAiApiKeyConfigured: false,
     microphoneDeviceId: null,
     microphoneDeviceLabel: null,
-    unloadModelAfterMinutes: DEFAULT_UNLOAD_MODEL_AFTER_MINUTES
+    unloadModelAfterMinutes: DEFAULT_UNLOAD_MODEL_AFTER_MINUTES,
+    provider: DEFAULT_VOICE_PROVIDER,
+    geminiBwsSecretName: DEFAULT_GEMINI_BWS_SECRET_NAME
   }
 }
 

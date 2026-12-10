@@ -1,4 +1,5 @@
-import type { VoiceSettings } from '../../../../../shared/speech/speech-types'
+import type { VoiceProvider, VoiceSettings } from '../../../../../shared/speech/speech-types'
+import { resolveVoiceProvider } from '../../../../../shared/speech/voice-call/bot-voice-config'
 
 /** The parts of a SpeechSynthesisVoice that choosing one reads. */
 export type SpeechVoiceInfo = Pick<
@@ -145,15 +146,29 @@ export function replySpeechLanguage(
 export function resolveReplySpeech<T extends SpeechVoiceInfo>(
   voices: readonly T[],
   voiceSettings:
-    | Partial<Pick<VoiceSettings, 'callReplyVoice' | 'callReplyRate' | 'dictationLanguage'>>
+    | Partial<
+        Pick<VoiceSettings, 'callReplyVoice' | 'callReplyRate' | 'dictationLanguage' | 'provider'>
+      >
     | undefined,
   appLanguage: string
-): { voice: T | null; rate: number } {
+): { voice: T | null; rate: number; provider: VoiceProvider } {
   const saved = voiceSettings?.callReplyVoice
     ? voices.find((voice) => voice.voiceURI === voiceSettings.callReplyVoice)
     : undefined
   return {
     voice: saved ?? automaticSpeechVoice(voices, replySpeechLanguage(voiceSettings, appLanguage)),
-    rate: voiceSettings?.callReplyRate ?? DEFAULT_REPLY_SPEECH_RATE
+    rate: voiceSettings?.callReplyRate ?? DEFAULT_REPLY_SPEECH_RATE,
+    provider: resolveVoiceProvider(voiceSettings)
   }
+}
+
+/**
+ * Whether reply speech (Read aloud, Preview, Voice calls) is ready on this machine.
+ * Gemini TTS works on Linux even when `window.speechSynthesis` is missing or reports no voices.
+ */
+export function isReplySpeechAvailable(
+  voices: readonly SpeechVoiceInfo[],
+  voiceSettings: Partial<Pick<VoiceSettings, 'provider'>> | undefined
+): boolean {
+  return resolveVoiceProvider(voiceSettings) === 'gemini' || voices.length > 0
 }

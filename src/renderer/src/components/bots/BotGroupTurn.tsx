@@ -39,7 +39,10 @@ import {
 } from '../native-chat/links/actions/use-native-chat-file-link-click'
 import { useRecheckNativeChatFileLinksWhenSettled } from '../native-chat/links/actions/use-native-chat-file-link-existence'
 import { NativeChatLinkProviders } from '../native-chat/links/actions/NativeChatLinkProviders'
-import { NativeChatBotAnswerContext } from '../native-chat/messages/rows/native-chat-bot-answer-context'
+import {
+  NativeChatBotAnswerContext,
+  NativeChatBotNameContext
+} from '../native-chat/messages/rows/native-chat-bot-answer-context'
 import type { CommentMarkdownLinkClickHandler } from '@/components/comment-markdown/comment-markdown-element-renderers'
 import { routeNativeChatHref } from '../../../../shared/native-chat/file-access/native-chat-href-routing'
 import type { BotGroupRoomLinks } from './use-bot-group-room-links'
@@ -362,7 +365,9 @@ export const BotGroupTurn = memo(function BotGroupTurn({
           {scope.bar}
           {scope.lead}
           <NativeChatBotAnswerContext value>
-            <NativeChatTranscriptRowStack slots={rows} context={context} />
+            <NativeChatBotNameContext value={turn.botName}>
+              <NativeChatTranscriptRowStack slots={rows} context={context} />
+            </NativeChatBotNameContext>
           </NativeChatBotAnswerContext>
         </section>
       </NativeChatLinkProviders>

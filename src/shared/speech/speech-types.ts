@@ -112,6 +112,42 @@ export type DictationMode = 'toggle' | 'hold'
 
 export type SpeechGpuMode = 'auto' | 'off'
 
+export type VoiceProvider = 'system' | 'gemini'
+
+export type GeminiVoiceProfile = {
+  voice: string
+  style?: string
+  aliases?: string[]
+  todo?: string
+}
+
+export type BotVoicesConfig = {
+  defaultVoice: GeminiVoiceProfile
+  botVoices: Record<string, GeminiVoiceProfile>
+}
+
+export type GeminiTtsSynthesizeRequest = {
+  requestId: string
+  text: string
+  botName?: string | null
+  stream?: boolean
+}
+
+export type GeminiTtsAudioChunkEvent = {
+  requestId: string
+  format: 'pcm_s16le' | 'wav'
+  sampleRate: number
+  channels: number
+  data: Uint8Array
+}
+
+export type GeminiTtsStreamEndEvent = {
+  requestId: string
+  ok: boolean
+  error?: string
+  aborted?: boolean
+}
+
 export type VoiceSettings = {
   enabled: boolean
   sttModel: string
@@ -150,6 +186,14 @@ export type VoiceSettings = {
   callReplyVoice?: string
   /** Speaking rate for replies read aloud; Settings offers 0.75 to 1.5. Absent = 1. */
   callReplyRate?: number
+  /** Reply speech synthesis backend. Absent = 'system'. */
+  provider?: VoiceProvider
+  /** Bitwarden Secrets Manager secret name for the Gemini TTS API key. Absent = 'gemini__mspness__api_key'. */
+  geminiBwsSecretName?: string
+  /** Fallback Gemini voice profile for unknown bots; overrides default-bot-voices.json when set. */
+  defaultVoice?: GeminiVoiceProfile
+  /** Per-bot Gemini voice map overrides merged over default-bot-voices.json. */
+  botVoices?: Record<string, GeminiVoiceProfile>
 }
 
 /** Where a dictation goes: an engine in the desktop's own process takes repoTerms, a host resolves worktreeId itself. */

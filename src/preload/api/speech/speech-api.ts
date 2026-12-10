@@ -2,6 +2,9 @@ import type { SecretAtRestProtection } from '../../../shared/secure-storage/secr
 import type { DictationCleanupResult } from '../../../shared/speech/dictation/dictation-cleanup'
 import type {
   DictationContext,
+  GeminiTtsAudioChunkEvent,
+  GeminiTtsStreamEndEvent,
+  GeminiTtsSynthesizeRequest,
   OpenAiCompatibleSpeechProvider,
   OpenAiCompatibleSpeechProviderSummary,
   SpeechErrorEvent,
@@ -55,4 +58,9 @@ export type SpeechApi = {
   onReady: (callback: (data: SpeechLifecycleEvent) => void) => () => void
   onStopped: (callback: (data: SpeechLifecycleEvent) => void) => () => void
   onError: (callback: (data: SpeechErrorEvent) => void) => () => void
+  /** Desktop Gemini TTS streaming synthesis; absent in the paired web client. */
+  startGeminiTts?: (request: GeminiTtsSynthesizeRequest) => Promise<void>
+  cancelGeminiTts?: (requestId: string) => Promise<void>
+  onGeminiTtsChunk?: (callback: (data: GeminiTtsAudioChunkEvent) => void) => () => void
+  onGeminiTtsEnd?: (callback: (data: GeminiTtsStreamEndEvent) => void) => () => void
 }

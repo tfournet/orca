@@ -21,7 +21,9 @@ export const SPEECH_IPC_CHANNELS = [
   'speech:startDictation',
   'speech:feedAudio',
   'speech:stopDictation',
-  'speech:cancelDictation'
+  'speech:cancelDictation',
+  'speech:startGeminiTts',
+  'speech:cancelGeminiTts'
 ] as const
 
 export function registerLazySpeechHandlers(

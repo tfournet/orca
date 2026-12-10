@@ -232,7 +232,6 @@ export function NativeChatComposerField({
   const docked = !launch && !editSession
   const card = useRef<HTMLDivElement>(null)
   const joined = useNativeChatDockJoinedCard('composer')
-  const joinedCard = docked ? joined : null
 
   return (
     <div
@@ -269,7 +268,7 @@ export function NativeChatComposerField({
             className="mb-1.5"
           />
           {voiceCall ? <NativeChatVoiceCallBar call={voiceCall} /> : null}
-          {joinedCard}
+          {docked ? joined : null}
           <div
             ref={card}
             data-native-chat-dock-pinned={launch ? undefined : ''}
@@ -279,7 +278,7 @@ export function NativeChatComposerField({
               // Inside the queue card, no rounder than the card around it.
               editSession ? 'rounded-lg' : 'rounded-xl',
               // A joined card above makes the two one shape.
-              joinedCard !== null && 'rounded-t-none',
+              docked && joined !== null && 'rounded-t-none',
               !launch && 'native-chat-composer-card',
               launch
                 ? 'border-foreground/10 bg-background dark:bg-foreground/[0.04]'

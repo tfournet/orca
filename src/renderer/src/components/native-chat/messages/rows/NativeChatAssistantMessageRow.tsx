@@ -2,7 +2,7 @@ import { useContext } from 'react'
 import { NativeChatInSubagentSheet } from '../../subagents/native-chat-subagent-sheet-context'
 import { cn } from '@/lib/class-names'
 import { quietBotAnswer } from '../../../../../../shared/bot-quiet-result'
-import { useNativeChatBotAnswers } from './native-chat-bot-answer-context'
+import { useNativeChatBotAnswers, useNativeChatBotName } from './native-chat-bot-answer-context'
 import { NativeChatBotFindUnfoldedContext } from '../../viewport/find/native-chat-find-query'
 import { nativeChatAgentRowWords } from './native-chat-message-row-words'
 import type { NativeChatMessage } from '../../../../../../shared/native-chat/native-chat-types'
@@ -68,6 +68,7 @@ export function NativeChatAssistantMessageRow({
   const words = nativeChatAgentRowWords(message, t)
   const streaming = messageIsStreaming(message, activeTurnIsWorking, trailingRun)
   const inBotChat = useNativeChatBotAnswers()
+  const botName = useNativeChatBotName()
   const unfoldedForFind = useContext(NativeChatBotFindUnfoldedContext)
   const quiet = quietBotAnswer(words, {
     botAnswer: inBotChat && message.role === 'assistant' && !unfoldedForFind,
@@ -143,6 +144,7 @@ export function NativeChatAssistantMessageRow({
           markdown={words}
           messageId={message.role === 'assistant' ? message.id : undefined}
           readAloud={inBotChat && message.role === 'assistant'}
+          botName={botName}
           timestamp={message.timestamp}
           onScrollToTop={scrollToTop}
           action={fork ? <NativeChatForkAction itemId={message.id} fork={fork} /> : null}

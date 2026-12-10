@@ -2,7 +2,12 @@
 
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { useAppStore } from '@/store/index'
 import type { NativeChatMessage } from '../../../../../shared/native-chat/native-chat-types'
+import {
+  getDefaultSettings,
+  getDefaultVoiceSettings
+} from '../../../../../shared/orca-profiles/constants'
 import { publishDictationMeter } from '../../dictation/dictation-meter-store'
 import { useBotVoiceCall, type BotVoiceCall } from './use-bot-voice-call'
 import { playReplySpeech, readReplySpeech, stopReplySpeech } from './reply-speech-player'
@@ -36,6 +41,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  stopReplySpeech()
+  useAppStore.setState({ settings: null })
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -136,4 +143,46 @@ it('waits muted instead of opening the mic when another reply is read over the c
   expect(readReplySpeech()).toEqual({ key: 'a1', status: 'speaking' })
   expect(call().phase).toBe('listening')
   expect(call().muted).toBe(true)
+})
+
+it('marks voice calls available on Linux when speechSynthesis has no voices and provider is gemini', () => {
+  vi.stubGlobal('speechSynthesis', {
+    getVoices: () => [],
+    speak: () => {},
+    cancel: () => {},
+    speaking: false,
+    pending: false,
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  })
+
+  let call: BotVoiceCall | null = null
+  const textareaRef = { current: null }
+  function Harness() {
+    call = useBotVoiceCall({
+      messages: [],
+      isWorking: false,
+      textareaRef,
+      send: () => {},
+      botName: 'Peggy · Feature Architect'
+    })
+    return null
+  }
+
+  useAppStore.setState({
+    settings: getDefaultSettings('/home/test')
+  })
+  const view = render(<Harness />)
+  expect(call!.unavailable).toBe(true)
+
+  act(() => {
+    useAppStore.setState({
+      settings: {
+        ...getDefaultSettings('/home/test'),
+        voice: { ...getDefaultVoiceSettings(), provider: 'gemini' }
+      }
+    })
+  })
+  view.rerender(<Harness />)
+  expect(call!.unavailable).toBe(false)
 })
