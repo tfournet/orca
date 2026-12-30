@@ -7,6 +7,7 @@ import { runPushRatchet } from './ratchet.mjs'
 import { BASELINE_PATH } from './settings.mjs'
 import { resolveTools } from './tools-runtime.mjs'
 import {
+  addStandInRootRunner,
   createBareAndWorkRepo,
   createTempTracker,
   finalizeSeededRepo,
@@ -409,6 +410,7 @@ describe('ratchet acceptance criteria (A1–A6)', () => {
       0
     )
     expect(existsSync(path.join(initRepo, BASELINE_PATH))).toBe(true)
+    addStandInRootRunner(initRepo)
     gitText(initRepo, ['add', '.'])
     gitText(initRepo, ['commit', '-m', 'introduce initial baseline'])
     expect(runCqInstaller(initRepo).status).toBe(0)

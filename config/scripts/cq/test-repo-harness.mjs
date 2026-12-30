@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { cleanGitEnv } from './git-commands.mjs'
@@ -75,6 +83,37 @@ export function copyGuardrailsIntoRepo(repoDir) {
       !src.endsWith('baseline.json')
   })
   symlinkSync(OUTER_TOOLS, path.join(repoDir, '.git', 'cq-tools'))
+}
+
+const STAND_IN_VITEST = [
+  "import { spawnSync } from 'node:child_process'",
+  'const files = process.argv',
+  '  .slice(2)',
+  "  .filter((arg) => !arg.startsWith('--') && arg !== 'run' && !arg.endsWith('vitest.config.ts'))",
+  "const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' })",
+  'process.exit(result.status ?? 1)',
+  ''
+].join('\n')
+
+const STAND_IN_SMOKE_TEST = [
+  "import test from 'node:test'",
+  "import assert from 'node:assert/strict'",
+  "test('guardrail tests are collected', () => {",
+  "  assert.equal(typeof process.exit, 'function')",
+  '})',
+  ''
+].join('\n')
+
+export function addStandInRootRunner(repoDir) {
+  const write = (relPath, content) => {
+    mkdirSync(path.dirname(path.join(repoDir, relPath)), { recursive: true })
+    writeFileSync(path.join(repoDir, relPath), content)
+  }
+  write('node_modules/vitest/vitest.mjs', STAND_IN_VITEST)
+  write('config/vitest.config.ts', 'export default {}\n')
+  write('config/scripts/workspace-package-build/build-workspace-packages.mjs', '')
+  write('config/scripts/cq/smoke.test.mjs', STAND_IN_SMOKE_TEST)
+  appendFileSync(path.join(repoDir, '.git', 'info', 'exclude'), 'node_modules/\n')
 }
 
 export function createBareAndWorkRepo(temps, prefix) {

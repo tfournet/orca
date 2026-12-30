@@ -3,6 +3,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { BASELINE_PATH } from './settings.mjs'
 import {
+  addStandInRootRunner,
   copyGuardrailsIntoRepo,
   createTempTracker,
   gitRun,
@@ -58,6 +59,7 @@ function seedUpstreamSyncFixture() {
   gitText(repo, ['checkout', 'main'])
   gitText(repo, ['branch', '-D', 'upstream-sim'])
   copyGuardrailsIntoRepo(repo)
+  addStandInRootRunner(repo)
   expect(runCqNode(repo, 'config/scripts/cq/ratchet.mjs', ['--write-baseline']).status).toBe(0)
   gitText(repo, ['add', '.'])
   gitText(repo, ['commit', '-m', 'fork guardrails and baseline'])
