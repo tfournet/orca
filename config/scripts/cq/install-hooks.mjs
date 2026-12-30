@@ -20,7 +20,12 @@ import {
   TOOLS_MANIFEST_DIR
 } from './settings.mjs'
 import { runSubprocess } from './subprocess.mjs'
-import { areToolsReady, pnpmInvocation, resolveTools, toolsInstallDir } from './tools-runtime.mjs'
+import {
+  areToolsReady,
+  loadPnpmInvocation,
+  resolveTools,
+  toolsInstallDir
+} from './tools-runtime.mjs'
 
 const HUSKY_SHIM_ENTRY = '.husky/pre-push'
 const HUSKY_RUNNER_ENTRY = '.husky/_/pre-push'
@@ -159,22 +164,26 @@ function copyToolsManifest(sourceDir, targetDir) {
   }
 }
 
-function installIsolatedTools(repoRoot) {
+async function installIsolatedTools(repoRoot) {
   if (areToolsReady(repoRoot)) {
     return
   }
+  const { command, prefixArgs, shell } = await loadPnpmInvocation(repoRoot)
   const targetDir = toolsInstallDir(repoRoot)
   copyToolsManifest(path.join(repoRoot, TOOLS_MANIFEST_DIR), targetDir)
-  const { command, shell } = pnpmInvocation()
   const corepackHome = process.env.COREPACK_HOME || path.join(os.homedir(), '.cache', 'corepack')
-  const res = runSubprocess(command, ['install', '--frozen-lockfile', '--ignore-scripts'], {
-    cwd: targetDir,
-    shell,
-    env: { ...process.env, COREPACK_HOME: corepackHome },
-    encoding: 'utf8',
-    label: 'pnpm install',
-    timeoutMs: SUBPROCESS_TIMEOUTS_MS.install
-  })
+  const res = runSubprocess(
+    command,
+    [...prefixArgs, 'install', '--frozen-lockfile', '--ignore-scripts'],
+    {
+      cwd: targetDir,
+      shell,
+      env: { ...process.env, COREPACK_HOME: corepackHome },
+      encoding: 'utf8',
+      label: 'pnpm install',
+      timeoutMs: SUBPROCESS_TIMEOUTS_MS.install
+    }
+  )
   if (res.status !== 0) {
     throw new Error(
       `Failed to install isolated tools in ${targetDir}: ${[res.stdout, res.stderr].filter(Boolean).join('').trim()}`
@@ -183,7 +192,7 @@ function installIsolatedTools(repoRoot) {
   resolveTools(repoRoot)
 }
 
-function installHooks(repoRoot) {
+async function installHooks(repoRoot) {
   const effective = readEffectiveHooksPath(repoRoot)
   const huskyDirExists = existsSync(path.join(repoRoot, '.husky'))
 
@@ -205,7 +214,7 @@ function installHooks(repoRoot) {
     )
   }
 
-  installIsolatedTools(repoRoot)
+  await installIsolatedTools(repoRoot)
   console.log('cq install-hooks: hooks and isolated tools are installed.')
 }
 
@@ -264,7 +273,7 @@ function uninstallHooks(repoRoot) {
   console.log('cq install-hooks: uninstalled guardrail-owned hooks and configuration.')
 }
 
-export function runInstaller(cwd, argv) {
+export async function runInstaller(cwd, argv) {
   const repoRoot = resolveRepoRoot(cwd)
   if (argv.includes('--check')) {
     checkHooks(repoRoot)
@@ -277,13 +286,13 @@ export function runInstaller(cwd, argv) {
   if (argv.length > 0) {
     throw new Error(`Unknown option: ${argv.join(' ')}. Supported: --check, --uninstall`)
   }
-  installHooks(repoRoot)
+  await installHooks(repoRoot)
   return 0
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    process.exitCode = runInstaller(process.cwd(), process.argv.slice(2))
+    process.exitCode = await runInstaller(process.cwd(), process.argv.slice(2))
   } catch (error) {
     console.error(`cq install-hooks: ${error instanceof Error ? error.message : String(error)}`)
     process.exitCode = 1

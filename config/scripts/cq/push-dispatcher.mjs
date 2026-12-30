@@ -94,8 +94,8 @@ function guardrailTestFilesInRepo(repoRoot) {
   return listed.stdout.split('\0').filter(Boolean)
 }
 
-function defaultRunGuardrailTests(repoRoot, testFiles) {
-  const { run } = resolveTestRunnerSpec(repoRoot, {
+async function defaultRunGuardrailTests(repoRoot, testFiles) {
+  const { run } = await resolveTestRunnerSpec(repoRoot, {
     area: 'guardrail',
     packageDir: '.',
     files: testFiles

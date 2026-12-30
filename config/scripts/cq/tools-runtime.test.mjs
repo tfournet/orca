@@ -3,8 +3,13 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanGitEnv, isUpstreamUrl, sanitizeUrl } from './git-commands.mjs'
 import { TOOL_VERSIONS } from './settings.mjs'
-import { createTempTracker, gitText, OUTER_TOOLS } from './test-repo-harness.mjs'
-import { resolveTools } from './tools-runtime.mjs'
+import {
+  copyPnpmCliInvocationIntoRepo,
+  createTempTracker,
+  gitText,
+  OUTER_TOOLS
+} from './test-repo-harness.mjs'
+import { loadPnpmInvocation, resolveTools } from './tools-runtime.mjs'
 
 const temps = createTempTracker()
 
@@ -15,6 +20,39 @@ function initTempRepo() {
 }
 
 afterEach(() => temps.cleanup())
+
+describe('pnpm invocation', () => {
+  it('defers to the repository resolver, including a native PNPM_HOME binary on Windows', async () => {
+    const repo = initTempRepo()
+    await expect(loadPnpmInvocation(repo)).rejects.toThrow(/pnpm-cli-invocation\.mjs/)
+    copyPnpmCliInvocationIntoRepo(repo)
+
+    const { npm_execpath } = process.env
+    process.env.npm_execpath = '/elsewhere/pnpm/dist/pnpm.cjs'
+    try {
+      expect(await loadPnpmInvocation(repo)).toEqual({
+        command: process.execPath,
+        prefixArgs: ['/elsewhere/pnpm/dist/pnpm.cjs'],
+        shell: false
+      })
+    } finally {
+      if (npm_execpath === undefined) {
+        delete process.env.npm_execpath
+      } else {
+        process.env.npm_execpath = npm_execpath
+      }
+    }
+
+    const pnpmHome = path.win32.join(repo, 'pnpm-home')
+    expect(
+      await loadPnpmInvocation(repo, {
+        platform: 'win32',
+        pnpmHome,
+        fileExists: (candidate) => candidate === path.win32.join(pnpmHome, 'pnpm.exe')
+      })
+    ).toEqual({ command: path.win32.join(pnpmHome, 'pnpm.exe'), prefixArgs: [], shell: false })
+  })
+})
 
 describe('git URL classification and environment hygiene', () => {
   it('identifies upstream repository URLs across schemes and path suffixes without leaking credentials', () => {

@@ -273,8 +273,10 @@ export async function collectCoverageForFiles(params) {
       ORCA_BACKGROUND_LAUNCH: '1',
       ORCA_VITEST_ISOLATE_EVERY_FILE: '1'
     }
-    const specs = groupTestsByRunner(repoRoot, testFiles).map((group) =>
-      resolveTestRunnerSpec(repoRoot, group, { coverage: true })
+    const specs = await Promise.all(
+      groupTestsByRunner(repoRoot, testFiles).map((group) =>
+        resolveTestRunnerSpec(repoRoot, group, { coverage: true })
+      )
     )
     runPreparationSteps(
       specs.flatMap((spec) => spec.prepare),

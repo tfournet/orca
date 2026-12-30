@@ -46,7 +46,7 @@ Pinned tools (`jscpd@5.4.3`, `c8@12.0.0`, `typescript@6.0.3`) are declared in `c
 | `cloud/`             | the nearest package's `pretest` script once per state                | that package's `test` script with explicit file selectors and `--maxWorkers=2`                                                                |
 | other                | none                                                                 | `node --test`                                                                                                                                 |
 
-Every run uses at most 2 workers and explicit test files. Coverage runs under Node because Bun workers write no V8 coverage; a test that ran but produced no coverage data fails the check. Missing mobile or cloud dependencies fail with the matching `pnpm --dir <area> install` command.
+Every run uses at most 2 workers and explicit test files. pnpm is invoked exactly as the repository's `config/scripts/tool-invocation/pnpm-cli-invocation.mjs` resolves it (command, `prefixArgs`, shell); the guardrails load that file only when a pnpm step is needed and fail with a clear message when it is missing. Coverage runs under Node because Bun workers write no V8 coverage; a test run that produced no coverage data fails the check. Missing mobile or cloud dependencies fail with the matching `pnpm --dir <area> install` command.
 
 ## Subprocess Timeouts
 

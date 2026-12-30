@@ -8,12 +8,14 @@ import { runInstaller } from './install-hooks.mjs'
 import {
   addStandInRootRunner,
   copyGuardrailsIntoRepo,
+  copyPnpmCliInvocationIntoRepo,
   createBareAndWorkRepo,
   createTempTracker,
   finalizeSeededRepo,
   gitText,
   initTestRepo,
   OUTER_TOOLS,
+  withFakePnpmOnPath,
   withPathDir,
   writeExecutableFile
 } from './test-repo-harness.mjs'
@@ -102,14 +104,15 @@ describe('subprocess timeouts fail closed', () => {
     )
   })
 
-  it('times out a hung tool install', () => {
+  it('times out a hung tool install', async () => {
     const repo = temps.makeDir('cq-timeout-install-')
     initTestRepo(repo)
     copyGuardrailsIntoRepo(repo)
+    copyPnpmCliInvocationIntoRepo(repo)
     rmSync(path.join(repo, '.git', 'cq-tools'))
     const fakeBin = temps.makeDir('cq-timeout-bin-')
     writeExecutableFile(path.join(fakeBin, 'pnpm'), HANGING_SCRIPT)
-    expect(() => withPathDir(fakeBin, () => runInstaller(repo, []))).toThrow(
+    await expect(withFakePnpmOnPath(fakeBin, () => runInstaller(repo, []))).rejects.toThrow(
       /pnpm install timed out after 300 ms/
     )
   })

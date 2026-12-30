@@ -1,18 +1,28 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { resolveGitCommonDir } from './git-commands.mjs'
 import { TOOL_VERSIONS } from './settings.mjs'
+
+const PNPM_CLI_RESOLVER = 'config/scripts/tool-invocation/pnpm-cli-invocation.mjs'
 
 export function toolsInstallDir(cwd) {
   return path.join(resolveGitCommonDir(cwd), 'cq-tools')
 }
 
-export function pnpmInvocation() {
-  return {
-    command: process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
-    shell: process.platform === 'win32'
+export async function loadPnpmInvocation(repoRoot, resolverOptions) {
+  const resolverPath = path.join(repoRoot, PNPM_CLI_RESOLVER)
+  if (!existsSync(resolverPath)) {
+    throw new Error(
+      `Missing ${PNPM_CLI_RESOLVER}, which the guardrails load only when they must run pnpm (isolated tool install, cloud test scripts). Restore it and retry.`
+    )
   }
+  const resolver = await import(pathToFileURL(resolverPath).href)
+  if (typeof resolver.resolvePnpmCliInvocation !== 'function') {
+    throw new Error(`${PNPM_CLI_RESOLVER} does not export resolvePnpmCliInvocation.`)
+  }
+  return resolver.resolvePnpmCliInvocation(resolverOptions)
 }
 
 function readPackageVersion(pkgJsonPath) {

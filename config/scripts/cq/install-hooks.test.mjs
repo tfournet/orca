@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { cleanGitEnv } from './git-commands.mjs'
 import {
   copyGuardrailsIntoRepo,
   createBareAndWorkRepo,
@@ -9,7 +11,8 @@ import {
   gitRun,
   gitText,
   initTestRepo,
-  runCqInstaller
+  runCqInstaller,
+  writeExecutableFile
 } from './test-repo-harness.mjs'
 
 const temps = createTempTracker()
@@ -162,6 +165,34 @@ describe('install-hooks (A11)', () => {
     expect(runCqInstaller(worktree, ['--uninstall']).status).toBe(0)
     expect(existsSync(path.join(worktree, '.husky', 'pre-push'))).toBe(false)
     expect(readFileSync(runnerPath, 'utf8')).toBe(HUSKY_RUNNER)
+  })
+
+  it('A11: loads without the pnpm resolver and fails closed, before running pnpm, when tools must be installed', () => {
+    const repo = seedFixtureRepo()
+    rmSync(path.join(repo, '.git', 'cq-tools'))
+    const fakeBin = temps.makeDir('cq-install-bin-')
+    writeExecutableFile(
+      path.join(fakeBin, 'pnpm'),
+      '#!/bin/sh\necho "pnpm must not run" >&2\nexit 1\n'
+    )
+
+    const res = spawnSync(
+      process.execPath,
+      [path.join(repo, 'config', 'scripts', 'cq', 'install-hooks.mjs')],
+      {
+        cwd: repo,
+        env: {
+          ...cleanGitEnv(process.env),
+          PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`,
+          npm_execpath: ''
+        },
+        encoding: 'utf8'
+      }
+    )
+    expect(res.status).toBe(1)
+    expect(res.stderr).toMatch(/pnpm-cli-invocation\.mjs/)
+    expect(res.stderr).not.toMatch(/pnpm must not run/)
+    expect(existsSync(path.join(repo, '.git', 'cq-tools'))).toBe(false)
   })
 
   it('refuses unknown custom hooksPath and unowned .husky/pre-push without altering anything', () => {

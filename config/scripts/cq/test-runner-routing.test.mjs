@@ -4,10 +4,12 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { collectCoverageForFiles } from './coverage-runner.mjs'
 import {
+  copyPnpmCliInvocationIntoRepo,
   createTempTracker,
   gitText,
   OUTER_TOOLS,
-  withPathDir,
+  removePnpmCliInvocationFromRepo,
+  withFakePnpmOnPath,
   writeExecutableFile
 } from './test-repo-harness.mjs'
 import { resolveTestRunnerSpec } from './test-runner-routing.mjs'
@@ -96,7 +98,7 @@ describe('runner routing (root build, cloud package runner)', () => {
     expect(covMap.get('src/score.mjs')).toBeDefined()
   })
 
-  it('runs pass/fail root tests through the repository wrapper after the workspace build', () => {
+  it('runs pass/fail root tests through the repository wrapper after the workspace build', async () => {
     const invocations = path.join(temps.makeDir('cq-route-log-'), 'invocations.jsonl')
     const repo = initRootRunnerFixture('cq-route-wrapper-', argvRecorder(invocations))
     writeFile(
@@ -104,7 +106,7 @@ describe('runner routing (root build, cloud package runner)', () => {
       argvRecorder(invocations)
     )
 
-    const spec = resolveTestRunnerSpec(repo, {
+    const spec = await resolveTestRunnerSpec(repo, {
       area: 'root',
       packageDir: '.',
       files: ['src/a.test.ts', 'src/b.test.ts']
@@ -143,6 +145,7 @@ describe('runner routing (root build, cloud package runner)', () => {
     writeFile(path.join(relayDir, 'src', 'a.ts'), SCORE_SOURCE)
     writeFile(path.join(relayDir, 'src', 'a.test.ts'), SCORE_TEST.replace('./score.mjs', './a.ts'))
     writeFile(path.join(repo, 'cloud', 'mini-vitest.mjs'), MINI_VITEST)
+    copyPnpmCliInvocationIntoRepo(repo)
     const fakeBin = path.join(repo, 'fake-bin')
     const recordPath = path.join(repo, 'pnpm-record.txt')
     writeExecutableFile(
@@ -159,7 +162,7 @@ describe('runner routing (root build, cloud package runner)', () => {
     )
 
     const tools = resolveTools(repo)
-    const covMap = await withPathDir(fakeBin, () =>
+    const covMap = await withFakePnpmOnPath(fakeBin, () =>
       collectCoverageForFiles({
         repoRoot: repo,
         tools,
@@ -172,5 +175,65 @@ describe('runner routing (root build, cloud package runner)', () => {
       '--config.enable-pre-post-scripts=false run test src/a.test.ts --maxWorkers=2'
     ])
     expect(covMap.get('cloud/apps/relay/src/a.ts')).toBeDefined()
+  })
+
+  it('runs pnpm exactly as the repository resolver says and fails closed when that resolver is missing', async () => {
+    const repo = initFixtureRepo('cq-route-resolver-')
+    writeFile(
+      path.join(repo, 'cloud', 'apps', 'relay', 'package.json'),
+      JSON.stringify({ name: '@orca-cloud/relay', scripts: { test: 'vitest run' } })
+    )
+    mkdirSync(path.join(repo, 'cloud', 'node_modules'), { recursive: true })
+    const group = {
+      area: 'cloud',
+      packageDir: 'cloud/apps/relay',
+      files: ['cloud/apps/relay/src/a.test.ts']
+    }
+    copyPnpmCliInvocationIntoRepo(repo)
+    const cliRecord = path.join(repo, 'cli-record.txt')
+    const fakeCli = path.join(repo, 'fake-pnpm-cli.mjs')
+    writeFile(fakeCli, argvRecorder(cliRecord))
+    const { npm_execpath } = process.env
+    process.env.npm_execpath = fakeCli
+    let spec
+    try {
+      spec = await resolveTestRunnerSpec(repo, group)
+    } finally {
+      if (npm_execpath === undefined) {
+        delete process.env.npm_execpath
+      } else {
+        process.env.npm_execpath = npm_execpath
+      }
+    }
+    expect(spec.run).toEqual({
+      cwd: path.join(repo, 'cloud', 'apps', 'relay'),
+      command: process.execPath,
+      args: [
+        fakeCli,
+        '--config.enable-pre-post-scripts=false',
+        'run',
+        'test',
+        'src/a.test.ts',
+        '--maxWorkers=2'
+      ],
+      shell: false
+    })
+    const run = spawnSync(spec.run.command, spec.run.args, {
+      cwd: spec.run.cwd,
+      encoding: 'utf8'
+    })
+    expect(run.status, run.stderr).toBe(0)
+    expect(readFileSync(cliRecord, 'utf8')).toBe(
+      `${JSON.stringify([
+        '--config.enable-pre-post-scripts=false',
+        'run',
+        'test',
+        'src/a.test.ts',
+        '--maxWorkers=2'
+      ])}\n`
+    )
+
+    removePnpmCliInvocationFromRepo(repo)
+    await expect(resolveTestRunnerSpec(repo, group)).rejects.toThrow(/pnpm-cli-invocation\.mjs/)
   })
 })

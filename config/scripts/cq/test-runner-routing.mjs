@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { pnpmInvocation } from './tools-runtime.mjs'
+import { loadPnpmInvocation } from './tools-runtime.mjs'
 
 const WORKSPACE_PACKAGE_BUILD_SCRIPT =
   'config/scripts/workspace-package-build/build-workspace-packages.mjs'
@@ -12,12 +12,12 @@ function nodeStep(cwd, args) {
   return { cwd, command: process.execPath, args, shell: false }
 }
 
-function pnpmStep(cwd, scriptName, scriptArgs) {
-  const { command, shell } = pnpmInvocation()
+async function pnpmStep(repoRoot, cwd, scriptName, scriptArgs) {
+  const { command, prefixArgs, shell } = await loadPnpmInvocation(repoRoot)
   return {
     cwd,
     command,
-    args: [...PNPM_SCRIPT_PREFIX, scriptName, ...scriptArgs],
+    args: [...prefixArgs, ...PNPM_SCRIPT_PREFIX, scriptName, ...scriptArgs],
     shell
   }
 }
@@ -68,7 +68,7 @@ function mobileSpec(repoRoot, files) {
   }
 }
 
-function cloudSpec(repoRoot, packageDir, files) {
+async function cloudSpec(repoRoot, packageDir, files) {
   if (!existsSync(path.join(repoRoot, 'cloud', 'node_modules'))) {
     throw new Error(
       'Cloud test dependencies are missing. Install them with: pnpm --dir cloud install'
@@ -84,8 +84,11 @@ function cloudSpec(repoRoot, packageDir, files) {
   }
   const packageFiles = files.map((file) => path.posix.relative(packageDir, file))
   return {
-    prepare: typeof scripts.pretest === 'string' ? [pnpmStep(packageAbs, 'pretest', [])] : [],
-    run: pnpmStep(packageAbs, 'test', [...packageFiles, '--maxWorkers=2'])
+    prepare:
+      typeof scripts.pretest === 'string'
+        ? [await pnpmStep(repoRoot, packageAbs, 'pretest', [])]
+        : [],
+    run: await pnpmStep(repoRoot, packageAbs, 'test', [...packageFiles, '--maxWorkers=2'])
   }
 }
 
@@ -93,7 +96,7 @@ function nodeTestSpec(repoRoot, files) {
   return { prepare: [], run: nodeStep(repoRoot, ['--test', ...files]) }
 }
 
-export function resolveTestRunnerSpec(repoRoot, group, { coverage = false } = {}) {
+export async function resolveTestRunnerSpec(repoRoot, group, { coverage = false } = {}) {
   switch (group.area) {
     case 'mobile':
       return mobileSpec(repoRoot, group.files)

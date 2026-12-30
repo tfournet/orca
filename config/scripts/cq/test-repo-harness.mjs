@@ -5,6 +5,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -67,6 +68,38 @@ export function withPathDir(dir, run) {
   } finally {
     process.env.PATH = PATH
   }
+}
+
+export async function withFakePnpmOnPath(dir, run) {
+  const { npm_execpath } = process.env
+  process.env.npm_execpath = ''
+  try {
+    return await withPathDir(dir, run)
+  } finally {
+    if (npm_execpath === undefined) {
+      delete process.env.npm_execpath
+    } else {
+      process.env.npm_execpath = npm_execpath
+    }
+  }
+}
+
+const PNPM_CLI_RESOLVER = path.join(
+  'config',
+  'scripts',
+  'tool-invocation',
+  'pnpm-cli-invocation.mjs'
+)
+
+export function copyPnpmCliInvocationIntoRepo(repoDir) {
+  writeFixtureFile(
+    path.join(repoDir, PNPM_CLI_RESOLVER),
+    readFileSync(path.join(OUTER_REPO, PNPM_CLI_RESOLVER), 'utf8')
+  )
+}
+
+export function removePnpmCliInvocationFromRepo(repoDir) {
+  rmSync(path.join(repoDir, PNPM_CLI_RESOLVER), { force: true })
 }
 
 export function runCqNode(cwd, scriptRel, args = [], extraEnv = {}) {
