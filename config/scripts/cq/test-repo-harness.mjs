@@ -60,11 +60,11 @@ export function writeExecutableFile(filePath, content) {
   chmodSync(filePath, 0o755)
 }
 
-export function withPathDir(dir, run) {
+export async function withPathDir(dir, run) {
   const { PATH } = process.env
   process.env.PATH = `${dir}${path.delimiter}${PATH}`
   try {
-    return run()
+    return await run()
   } finally {
     process.env.PATH = PATH
   }

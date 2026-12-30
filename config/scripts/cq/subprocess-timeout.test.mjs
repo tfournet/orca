@@ -1,4 +1,4 @@
-import { rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { collectCoverageForFiles } from './coverage-runner.mjs'
@@ -111,9 +111,14 @@ describe('subprocess timeouts fail closed', () => {
     copyPnpmCliInvocationIntoRepo(repo)
     rmSync(path.join(repo, '.git', 'cq-tools'))
     const fakeBin = temps.makeDir('cq-timeout-bin-')
-    writeExecutableFile(path.join(fakeBin, 'pnpm'), HANGING_SCRIPT)
+    const invoked = path.join(repo, 'stand-in-pnpm-was-invoked')
+    writeExecutableFile(
+      path.join(fakeBin, 'pnpm'),
+      `#!/bin/sh\n: > "${invoked}"\nexec sleep ${HANG_MS / 1000}\n`
+    )
     await expect(withFakePnpmOnPath(fakeBin, () => runInstaller(repo, []))).rejects.toThrow(
       /pnpm install timed out after 300 ms/
     )
+    expect(existsSync(invoked)).toBe(true)
   })
 })
