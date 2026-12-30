@@ -1,0 +1,11 @@
+#!/bin/sh
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  printf 'cq pre-push: failed to resolve repository root\n' >&2
+  exit 1
+}
+DISPATCHER="$ROOT/config/scripts/cq/push-dispatcher.mjs"
+if [ ! -f "$DISPATCHER" ]; then
+  printf 'cq pre-push: missing %s\n' "$DISPATCHER" >&2
+  exit 1
+fi
+exec node "$DISPATCHER" "$@"
