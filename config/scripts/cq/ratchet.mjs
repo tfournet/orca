@@ -146,6 +146,14 @@ function measureExpectedUpstreamTree(repoRoot, upstream, tools) {
   })
 }
 
+function productionRowFor(row) {
+  const fromProduction = row.oldPath !== null && isProductionPath(row.oldPath)
+  if (fromProduction) {
+    return row.status === 'R100' ? null : row
+  }
+  return row.oldPath === null ? row : { status: 'A', oldPath: null, path: row.path }
+}
+
 function classifyChangedRow(row, changedTests, prodByPath) {
   if (row.status === 'D') {
     return
@@ -157,15 +165,10 @@ function classifyChangedRow(row, changedTests, prodByPath) {
   if (!isProductionPath(row.path)) {
     return
   }
-  const fromProduction = row.oldPath !== null && isProductionPath(row.oldPath)
-  if (fromProduction && row.status === 'R100') {
-    return
+  const productionRow = productionRowFor(row)
+  if (productionRow) {
+    prodByPath.set(row.path, productionRow)
   }
-  const movedIntoProduction = row.oldPath !== null && !fromProduction
-  prodByPath.set(
-    row.path,
-    movedIntoProduction ? { status: 'A', oldPath: null, path: row.path } : row
-  )
 }
 
 function collectChangedProductionEntries(repoRoot, baseTreeRef, headTreeRef, forkConflictFiles) {

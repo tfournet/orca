@@ -203,7 +203,13 @@ function stepKey(step) {
 }
 
 function outputTail(result) {
-  return `${result.stderr || ''}\n${result.stdout || ''}`.trim().split('\n').slice(-30).join('\n')
+  return [result.stderr, result.stdout]
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+    .split('\n')
+    .slice(-30)
+    .join('\n')
 }
 
 function spawnStep(step, env) {

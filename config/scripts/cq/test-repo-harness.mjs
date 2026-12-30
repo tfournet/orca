@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -46,6 +47,26 @@ export function gitRun(cwd, args, extraEnv = {}) {
     env: { ...cleanGitEnv(process.env), ...extraEnv },
     encoding: 'utf8'
   })
+}
+
+function writeFixtureFile(filePath, content) {
+  mkdirSync(path.dirname(filePath), { recursive: true })
+  writeFileSync(filePath, content)
+}
+
+export function writeExecutableFile(filePath, content) {
+  writeFixtureFile(filePath, content)
+  chmodSync(filePath, 0o755)
+}
+
+export function withPathDir(dir, run) {
+  const { PATH } = process.env
+  process.env.PATH = `${dir}${path.delimiter}${PATH}`
+  try {
+    return run()
+  } finally {
+    process.env.PATH = PATH
+  }
 }
 
 export function runCqNode(cwd, scriptRel, args = [], extraEnv = {}) {
@@ -105,10 +126,7 @@ const STAND_IN_SMOKE_TEST = [
 ].join('\n')
 
 export function addStandInRootRunner(repoDir) {
-  const write = (relPath, content) => {
-    mkdirSync(path.dirname(path.join(repoDir, relPath)), { recursive: true })
-    writeFileSync(path.join(repoDir, relPath), content)
-  }
+  const write = (relPath, content) => writeFixtureFile(path.join(repoDir, relPath), content)
   write('node_modules/vitest/vitest.mjs', STAND_IN_VITEST)
   write('config/vitest.config.ts', 'export default {}\n')
   write('config/scripts/workspace-package-build/build-workspace-packages.mjs', '')

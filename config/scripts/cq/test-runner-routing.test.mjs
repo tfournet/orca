@@ -1,9 +1,15 @@
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { collectCoverageForFiles } from './coverage-runner.mjs'
-import { createTempTracker, gitText, OUTER_TOOLS } from './test-repo-harness.mjs'
+import {
+  createTempTracker,
+  gitText,
+  OUTER_TOOLS,
+  withPathDir,
+  writeExecutableFile
+} from './test-repo-harness.mjs'
 import { resolveTestRunnerSpec } from './test-runner-routing.mjs'
 import { resolveTools } from './tools-runtime.mjs'
 
@@ -44,9 +50,12 @@ function writeFile(filePath, content) {
   writeFileSync(filePath, content)
 }
 
-function writeExecutable(filePath, lines) {
-  writeFile(filePath, lines.join('\n'))
-  chmodSync(filePath, 0o755)
+function argvRecorder(recordPath) {
+  return `${[
+    "import { appendFileSync } from 'node:fs'",
+    `appendFileSync(${JSON.stringify(recordPath)}, JSON.stringify(process.argv.slice(2)) + '\\n')`,
+    ''
+  ].join('\n')}`
 }
 
 function initFixtureRepo(prefix) {
@@ -56,39 +65,25 @@ function initFixtureRepo(prefix) {
   return repo
 }
 
-function withFakeBin(dir, run) {
-  const { PATH } = process.env
-  process.env.PATH = `${dir}${path.delimiter}${PATH}`
-  try {
-    return run()
-  } finally {
-    process.env.PATH = PATH
-  }
+function initRootRunnerFixture(prefix, buildScript) {
+  const repo = initFixtureRepo(prefix)
+  writeFile(path.join(repo, 'config', 'vitest.config.ts'), 'export default {}\n')
+  writeFile(path.join(repo, 'node_modules', 'vitest', 'vitest.mjs'), MINI_VITEST)
+  writeFile(
+    path.join(repo, 'config', 'scripts', 'workspace-package-build', 'build-workspace-packages.mjs'),
+    buildScript
+  )
+  return repo
 }
 
 afterEach(() => temps.cleanup())
 
 describe('runner routing (root build, cloud package runner)', () => {
   it('builds workspace packages before collecting root coverage', async () => {
-    const repo = initFixtureRepo('cq-route-root-')
+    const buildArgs = path.join(temps.makeDir('cq-route-log-'), 'build-args.jsonl')
+    const repo = initRootRunnerFixture('cq-route-root-', argvRecorder(buildArgs))
     writeFile(path.join(repo, 'src', 'score.mjs'), SCORE_SOURCE)
     writeFile(path.join(repo, 'src', 'score.test.mjs'), SCORE_TEST)
-    writeFile(path.join(repo, 'config', 'vitest.config.ts'), 'export default {}\n')
-    writeFile(path.join(repo, 'node_modules', 'vitest', 'vitest.mjs'), MINI_VITEST)
-    writeFile(
-      path.join(
-        repo,
-        'config',
-        'scripts',
-        'workspace-package-build',
-        'build-workspace-packages.mjs'
-      ),
-      `${[
-        "import { appendFileSync } from 'node:fs'",
-        "appendFileSync('workspace-build-ran.txt', 'build\\n')",
-        ''
-      ].join('\n')}`
-    )
 
     const tools = resolveTools(repo)
     const covMap = await collectCoverageForFiles({
@@ -97,34 +92,16 @@ describe('runner routing (root build, cloud package runner)', () => {
       testFiles: ['src/score.test.mjs'],
       targetFiles: ['src/score.mjs']
     })
-    expect(readFileSync(path.join(repo, 'workspace-build-ran.txt'), 'utf8')).toBe('build\n')
+    expect(readFileSync(buildArgs, 'utf8')).toBe('[]\n')
     expect(covMap.get('src/score.mjs')).toBeDefined()
   })
 
-  it('runs pass/fail root tests through the repository wrapper after the workspace build', async () => {
-    const repo = initFixtureRepo('cq-route-wrapper-')
-    const invocations = path.join(repo, 'invocations.jsonl')
-    const recorder = (label) =>
-      `${[
-        "import { appendFileSync } from 'node:fs'",
-        `appendFileSync('${invocations}', JSON.stringify(['${label}', ...process.argv.slice(2)]) + '\\n')`,
-        ''
-      ].join('\n')}`
-    writeFile(path.join(repo, 'config', 'vitest.config.ts'), 'export default {}\n')
-    writeFile(path.join(repo, 'node_modules', 'vitest', 'vitest.mjs'), MINI_VITEST)
-    writeFile(
-      path.join(
-        repo,
-        'config',
-        'scripts',
-        'workspace-package-build',
-        'build-workspace-packages.mjs'
-      ),
-      recorder('build')
-    )
+  it('runs pass/fail root tests through the repository wrapper after the workspace build', () => {
+    const invocations = path.join(temps.makeDir('cq-route-log-'), 'invocations.jsonl')
+    const repo = initRootRunnerFixture('cq-route-wrapper-', argvRecorder(invocations))
     writeFile(
       path.join(repo, 'config', 'scripts', 'test-runtime', 'execution-policy', 'run-vitest.mjs'),
-      recorder('wrapper')
+      argvRecorder(invocations)
     )
 
     const spec = resolveTestRunnerSpec(repo, {
@@ -137,8 +114,7 @@ describe('runner routing (root build, cloud package runner)', () => {
       expect(run.status).toBe(0)
     }
     expect(readFileSync(invocations, 'utf8')).toBe(
-      `${JSON.stringify(['build'])}\n${JSON.stringify([
-        'wrapper',
+      `[]\n${JSON.stringify([
         'run',
         '--config',
         path.join(repo, 'config', 'vitest.config.ts'),
@@ -169,18 +145,21 @@ describe('runner routing (root build, cloud package runner)', () => {
     writeFile(path.join(repo, 'cloud', 'mini-vitest.mjs'), MINI_VITEST)
     const fakeBin = path.join(repo, 'fake-bin')
     const recordPath = path.join(repo, 'pnpm-record.txt')
-    writeExecutable(path.join(fakeBin, 'pnpm'), [
-      '#!/bin/sh',
-      `printf '%s\\n' "$*" >> "${recordPath}"`,
-      'case " $* " in *" run test "*) ;; *) exit 0 ;; esac',
-      'while [ "$1" != test ]; do shift; done',
-      'shift',
-      `exec node "${path.join(repo, 'cloud', 'mini-vitest.mjs')}" "$@"`,
-      ''
-    ])
+    writeExecutableFile(
+      path.join(fakeBin, 'pnpm'),
+      [
+        '#!/bin/sh',
+        `printf '%s\\n' "$*" >> "${recordPath}"`,
+        'case " $* " in *" run test "*) ;; *) exit 0 ;; esac',
+        'while [ "$1" != test ]; do shift; done',
+        'shift',
+        `exec node "${path.join(repo, 'cloud', 'mini-vitest.mjs')}" "$@"`,
+        ''
+      ].join('\n')
+    )
 
     const tools = resolveTools(repo)
-    const covMap = await withFakeBin(fakeBin, () =>
+    const covMap = await withPathDir(fakeBin, () =>
       collectCoverageForFiles({
         repoRoot: repo,
         tools,

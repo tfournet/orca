@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { collectCoverageForFiles } from './coverage-runner.mjs'
@@ -13,7 +13,9 @@ import {
   finalizeSeededRepo,
   gitText,
   initTestRepo,
-  OUTER_TOOLS
+  OUTER_TOOLS,
+  withPathDir,
+  writeExecutableFile
 } from './test-repo-harness.mjs'
 import { resolveTools } from './tools-runtime.mjs'
 
@@ -28,22 +30,6 @@ const HANG_MS = 3000
 const HANGING_MODULE = `setTimeout(() => {}, ${HANG_MS})\n`
 const HANGING_SCRIPT = `#!/bin/sh\nexec sleep ${HANG_MS / 1000}\n`
 
-function writeExecutable(filePath, content) {
-  mkdirSync(path.dirname(filePath), { recursive: true })
-  writeFileSync(filePath, content)
-  chmodSync(filePath, 0o755)
-}
-
-function withPathDir(dir, run) {
-  const { PATH } = process.env
-  process.env.PATH = `${dir}${path.delimiter}${PATH}`
-  try {
-    return run()
-  } finally {
-    process.env.PATH = PATH
-  }
-}
-
 function initPlainRepo(prefix) {
   const repo = temps.makeDir(prefix)
   initTestRepo(repo)
@@ -57,7 +43,7 @@ describe('subprocess timeouts fail closed', () => {
   it('times out a hung git instead of blocking the push forever', async () => {
     const { repo } = createBareAndWorkRepo(temps, 'cq-timeout-git-')
     const fakeBin = temps.makeDir('cq-timeout-bin-')
-    writeExecutable(path.join(fakeBin, 'git'), HANGING_SCRIPT)
+    writeExecutableFile(path.join(fakeBin, 'git'), HANGING_SCRIPT)
     await expect(
       withPathDir(fakeBin, () => dispatchPrePush({ cwd: repo, rawStdin: 'refs/heads/main x\n' }))
     ).rejects.toThrow(/git rev-parse timed out after 300 ms/)
@@ -110,7 +96,7 @@ describe('subprocess timeouts fail closed', () => {
     await expect(dispatchPrePush(params)).rejects.toThrow(/Guardrail tests timed out after 300 ms/)
 
     const chainedHook = path.join(repo, '.git', 'hooks', 'pre-push')
-    writeExecutable(chainedHook, HANGING_SCRIPT)
+    writeExecutableFile(chainedHook, HANGING_SCRIPT)
     await expect(dispatchPrePush(params)).rejects.toThrow(
       /Chained pre-push hook timed out after 300 ms/
     )
@@ -122,7 +108,7 @@ describe('subprocess timeouts fail closed', () => {
     copyGuardrailsIntoRepo(repo)
     rmSync(path.join(repo, '.git', 'cq-tools'))
     const fakeBin = temps.makeDir('cq-timeout-bin-')
-    writeExecutable(path.join(fakeBin, 'pnpm'), HANGING_SCRIPT)
+    writeExecutableFile(path.join(fakeBin, 'pnpm'), HANGING_SCRIPT)
     expect(() => withPathDir(fakeBin, () => runInstaller(repo, []))).toThrow(
       /pnpm install timed out after 300 ms/
     )
