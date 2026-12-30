@@ -483,32 +483,22 @@ export async function runPushRatchet(context) {
   return { exitCode: failures.length > 0 ? 1 : 0, failures }
 }
 
-function tryResolveManualForkBase(repoRoot) {
-  try {
-    const headSha = runGitOrThrow(repoRoot, ['rev-parse', 'HEAD']).trim()
-    return { headSha, ...resolveForkBase(repoRoot, headSha, []) }
-  } catch {
-    return null
-  }
-}
-
 async function runManualCheck(repoRoot, tools) {
+  const headSha = runGitOrThrow(repoRoot, ['rev-parse', 'HEAD']).trim()
+  const { baseSha, forkMainTip } = resolveForkBase(repoRoot, headSha, [])
   const baseline = readWorkingBaseline(repoRoot)
   const current = measureTree({ repoRoot, treeRef: null, tools })
   const counterResult = compareCounterLimits(baseline, current)
-  let crapResult = { failures: [], notes: [] }
-  const baseInfo = tryResolveManualForkBase(repoRoot)
-  if (baseInfo) {
-    const upstream = analyzeUpstreamSync(repoRoot, baseInfo.baseSha, 'HEAD', baseInfo.forkMainTip)
-    crapResult = await evaluateChangedCrap({
-      repoRoot,
-      baseTreeRef: upstream.isUpstreamSync ? upstream.expectedTreeOid : baseInfo.baseSha,
-      headTreeRef: null,
-      tools,
-      legacyEntries: baseline.crap.functions,
-      forkConflictFiles: upstream.forkConflictFiles ?? []
-    })
-  }
+  const upstream = analyzeUpstreamSync(repoRoot, baseSha, 'HEAD', forkMainTip)
+  const crapResult = await evaluateChangedCrap({
+    repoRoot,
+    baseTreeRef: upstream.isUpstreamSync ? upstream.expectedTreeOid : baseSha,
+    headTreeRef: null,
+    tools,
+    legacyEntries: baseline.crap.functions,
+    forkConflictFiles: upstream.forkConflictFiles ?? []
+  })
+
   const failures = [...counterResult.failures, ...crapResult.failures]
   printSummary(BASELINE_PATH, baseline, current, counterResult.lowered, crapResult.notes, failures)
   return failures.length > 0 ? 1 : 0

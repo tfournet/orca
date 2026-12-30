@@ -337,6 +337,29 @@ describe('ratchet acceptance criteria (A1–A6)', () => {
     expect(res.exitCode).toBe(0)
   })
 
+  it('A12: manual ratchet fails closed when the fork base ref is missing instead of skipping CRAP', () => {
+    const { repo } = seedRatchetFixture()
+    gitText(repo, ['update-ref', '-d', 'refs/remotes/origin/main'])
+    writeFileSync(
+      path.join(repo, 'src', 'uncovered.mjs'),
+      `${[
+        'export function uncovered(a, b, c) {',
+        '  if (a > 0) {',
+        '    if (b > 0) return a + b',
+        '    return a',
+        '  }',
+        '  if (c > 0) return c',
+        '  return 0',
+        '}'
+      ].join('\n')}\n`
+    )
+
+    const res = runCqNode(repo, 'config/scripts/cq/ratchet.mjs')
+    expect(res.status).toBe(1)
+    expect(res.stderr).toMatch(/Fork base ref refs\/remotes\/origin\/main is missing/)
+    expect(res.stdout).not.toMatch(/ratchet: ok/)
+  })
+
   it('A5: lower metrics pass without auto-rewriting; manual lowering succeeds; manual raising fails', () => {
     const { repo } = seedRatchetFixture()
     const beforeText = readFileSync(path.join(repo, BASELINE_PATH), 'utf8')
