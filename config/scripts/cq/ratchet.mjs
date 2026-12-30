@@ -19,7 +19,7 @@ import {
   mergeAllowedLimits,
   readRefBaseline,
   readWorkingBaseline,
-  refHasBaseline,
+  resolveTrustedBaselineRef,
   validateProposedBaseline,
   writeBaselineFile
 } from './baseline.mjs'
@@ -407,16 +407,6 @@ function printSummary(label, limits, current, lowered, notes, failures) {
     }
     console.log('ratchet: ok')
   }
-}
-
-function resolveTrustedBaselineRef(repoRoot, baseSha, forkMainTip) {
-  if (refHasBaseline(repoRoot, baseSha)) {
-    return baseSha
-  }
-  if (forkMainTip && forkMainTip !== baseSha && refHasBaseline(repoRoot, forkMainTip)) {
-    return forkMainTip
-  }
-  return null
 }
 
 function resolvePushLimits(repoRoot, baseSha, forkMainTip, upstream, proposedBaseline, tools) {

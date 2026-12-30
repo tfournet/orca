@@ -106,6 +106,16 @@ export function refHasBaseline(repoRoot, ref) {
   return res.status === 0
 }
 
+export function resolveTrustedBaselineRef(repoRoot, baseSha, forkMainTip) {
+  if (refHasBaseline(repoRoot, baseSha)) {
+    return baseSha
+  }
+  if (forkMainTip && forkMainTip !== baseSha && refHasBaseline(repoRoot, forkMainTip)) {
+    return forkMainTip
+  }
+  return null
+}
+
 export function readRefBaseline(repoRoot, ref) {
   const res = runGit(repoRoot, ['show', `${ref}:${BASELINE_PATH}`])
   if (res.error || res.status !== 0) {

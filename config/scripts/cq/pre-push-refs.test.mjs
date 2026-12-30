@@ -90,7 +90,9 @@ describe('validatePushedRefs and clean-tree enforcement', () => {
       'https://user:super-secret@github.com/stablyai/orca/',
       'ssh://git@github.com/stablyai/orca/'
     ]) {
-      expect(() => validatePushedRefs(dir, parsed, 'upstream', remoteUrl)).toThrow(/stablyai\/orca/i)
+      expect(() => validatePushedRefs(dir, parsed, 'upstream', remoteUrl)).toThrow(
+        /stablyai\/orca/i
+      )
       try {
         validatePushedRefs(dir, parsed, 'upstream', remoteUrl)
       } catch (error) {
