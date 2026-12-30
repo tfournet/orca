@@ -59,7 +59,7 @@ function runChainedPrePushHook(hookPath, repoRoot, remoteName, remoteUrl, rawStd
     stdio: ['pipe', 'inherit', 'inherit'],
     windowsHide: true
   })
-  if (result.error) {
+  if (result.error && result.error.code !== 'EPIPE') {
     throw new Error(`Chained pre-push hook failed to start: ${result.error.message}`)
   }
   if (result.signal) {
