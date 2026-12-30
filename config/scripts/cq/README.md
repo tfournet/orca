@@ -25,7 +25,7 @@ Pinned tools (`jscpd@5.4.3`, `c8@12.0.0`, `typescript@6.0.3`) are declared in `c
 - If an unknown custom `core.hooksPath` or an unowned `.husky/pre-push` exists, the installer exits nonzero without altering files or config. To integrate manually, invoke `sh "$(git rev-parse --show-toplevel)/config/scripts/cq/hooks/pre-push" "$@"` from your existing `pre-push` hook, forwarding stdin and exit status.
 - Do not bypass hooks with `HUSKY=0` or `git push --no-verify`. When Husky is active, `--check` reports `HUSKY=0` as ineffective protection.
 - Git resolves a relative `core.hooksPath` against each worktree root. A linked worktree that shares `.husky/_` but has no local `.husky/_/pre-push` would run no pre-push hook, so the installer also creates a guardrail-owned `.husky/_/pre-push` forwarder there (Husky replaces it with its own equivalent on its next install), and `--check` fails while that runner is missing.
-- With Husky active, the installer and `--check` require `.husky/_/pre-push` to be executable (where file modes apply) and to reach the guardrail hook: they run it once with empty input, as Git would, and require the hook's empty-input refusal. A custom runner that does not forward fails with the manual integration command.
+- With Husky active, the installer and `--check` require `.husky/_/pre-push` to be executable (where file modes apply) and to reach the guardrail hook: they run it once with empty input, as Git would, and require both the hook's empty-input refusal and a nonzero exit status. A custom runner that does not forward, or that swallows the hook's exit status, fails with the manual integration command.
 
 ## Configuration
 

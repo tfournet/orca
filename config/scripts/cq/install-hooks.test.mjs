@@ -191,6 +191,20 @@ describe('install-hooks (A11)', () => {
     expect(runCqInstaller(repo, ['--check']).status).toBe(0)
   })
 
+  it('A11: --check and install fail when the Husky runner masks the guardrail hook exit status', () => {
+    const { repo } = seedHuskyWorktreeFixture('cq-husky-masking')
+    const runnerPath = path.join(repo, '.husky', '_', 'pre-push')
+    writeFileSync(runnerPath, '#!/bin/sh\nsh "$(dirname "$0")/../pre-push" "$@" || true\n')
+    chmodSync(runnerPath, 0o755)
+
+    const check = runCqInstaller(repo, ['--check'])
+    expect(check.status).not.toBe(0)
+    expect(check.stderr).toMatch(/exit status/i)
+    const install = runCqInstaller(repo)
+    expect(install.status).not.toBe(0)
+    expect(install.stderr).toMatch(/exit status/i)
+  })
+
   it('A11: loads without the pnpm resolver and fails closed, before running pnpm, when tools must be installed', () => {
     const repo = seedFixtureRepo()
     rmSync(path.join(repo, '.git', 'cq-tools'))

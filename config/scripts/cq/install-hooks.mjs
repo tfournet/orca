@@ -231,7 +231,7 @@ function isExecutableFile(filePath) {
   }
 }
 
-function runnerForwardsToGate(repoRoot) {
+function probeHuskyRunner(repoRoot) {
   const viaShell = process.platform === 'win32'
   const probe = runSubprocess(
     viaShell ? 'sh' : HUSKY_RUNNER_ENTRY,
@@ -244,7 +244,7 @@ function runnerForwardsToGate(repoRoot) {
       timeoutMs: SUBPROCESS_TIMEOUTS_MS.hook
     }
   )
-  return `${probe.stdout}${probe.stderr}`.includes(EMPTY_STDIN_REFUSAL)
+  return { status: probe.status, output: `${probe.stdout}${probe.stderr}` }
 }
 
 function verifyHuskyRunner(repoRoot, hooksPathValue) {
@@ -259,9 +259,15 @@ function verifyHuskyRunner(repoRoot, hooksPathValue) {
       `Husky is active (${hooksPathValue}) but ${HUSKY_RUNNER_ENTRY} is not executable, so Git ignores it. Run: chmod +x ${HUSKY_RUNNER_ENTRY}`
     )
   }
-  if (!runnerForwardsToGate(repoRoot)) {
+  const probe = probeHuskyRunner(repoRoot)
+  if (!probe.output.includes(EMPTY_STDIN_REFUSAL)) {
     throw new Error(
       `Husky is active (${hooksPathValue}) but ${HUSKY_RUNNER_ENTRY} does not forward to ${HOOKS_DIR}/pre-push, so Git never runs the guardrails. Call sh "$(git rev-parse --show-toplevel)/${HOOKS_DIR}/pre-push" "$@" from it (see config/scripts/cq/README.md).`
+    )
+  }
+  if (probe.status === null || probe.status === 0) {
+    throw new Error(
+      `Husky is active (${hooksPathValue}) but ${HUSKY_RUNNER_ENTRY} ran the guardrail hook and still exited ${probe.status ?? 'by signal'}, so Git ignores a refused push. End it with the hook's own exit status instead of a constant.`
     )
   }
 }
