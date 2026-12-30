@@ -159,6 +159,54 @@ describe('pre-push hook end-to-end (A7–A10, A12)', () => {
     await expect(dispatchPrePush(touchedParams)).rejects.toThrow(/root Vitest runner is missing/i)
   })
 
+  it('A12: a guardrail change refuses the push when no guardrail test files exist or listing them fails', async () => {
+    const { repo } = seedHookRepo()
+    gitText(repo, ['checkout', '-b', 'feat-guardrail-tests'])
+    const ranTests = []
+    const dispatch = (headSha, runRatchet) =>
+      dispatchPrePush({
+        cwd: repo,
+        remoteName: 'origin',
+        remoteUrl: gitText(repo, ['remote', 'get-url', 'origin']),
+        rawStdin: `refs/heads/feat-guardrail-tests ${headSha} refs/heads/feat-guardrail-tests ${'0'.repeat(40)}\n`,
+        runRatchet,
+        runGuardrailTests: (_root, files) => ranTests.push(...files)
+      })
+
+    const readmePath = path.join(repo, 'config', 'scripts', 'cq', 'README.md')
+    writeFileSync(readmePath, `${readFileSync(readmePath, 'utf8')}guardrail edit\n`)
+    gitText(repo, ['add', '.'])
+    gitText(repo, ['commit', '-m', 'touch guardrail without tests'])
+    await expect(
+      dispatch(gitText(repo, ['rev-parse', 'HEAD']), () => ({ exitCode: 0 }))
+    ).rejects.toThrow(/no guardrail test files/i)
+
+    writeFileSync(
+      path.join(repo, 'config', 'scripts', 'cq', 'dummy.test.mjs'),
+      "import { it } from 'vitest'\nit('ok', () => {})\n"
+    )
+    gitText(repo, ['add', '.'])
+    gitText(repo, ['commit', '-m', 'add a guardrail test'])
+    const corruptIndex = path.join(repo, '.git', 'corrupt-index')
+    writeFileSync(corruptIndex, 'not an index\n')
+    const originalIndex = process.env.GIT_INDEX_FILE
+    try {
+      await expect(
+        dispatch(gitText(repo, ['rev-parse', 'HEAD']), () => {
+          process.env.GIT_INDEX_FILE = corruptIndex
+          return { exitCode: 0 }
+        })
+      ).rejects.toThrow(/Failed to list guardrail test files/)
+    } finally {
+      if (originalIndex === undefined) {
+        delete process.env.GIT_INDEX_FILE
+      } else {
+        process.env.GIT_INDEX_FILE = originalIndex
+      }
+    }
+    expect(ranTests).toEqual([])
+  })
+
   it('A12: missing tools, missing base ref, concurrent runs, and SKIP_* env vars all fail closed', async () => {
     const { repo } = seedHookRepo()
     gitText(repo, ['checkout', '-b', 'feat-a12'])

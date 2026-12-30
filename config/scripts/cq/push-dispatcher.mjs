@@ -88,7 +88,10 @@ function changedGuardrailFiles(repoRoot, baseSha, headSha) {
 
 function guardrailTestFilesInRepo(repoRoot) {
   const listed = runGit(repoRoot, ['ls-files', '-z', '--', `${GUARDRAIL_DIR}/*.test.mjs`])
-  return listed.status === 0 ? listed.stdout.split('\0').filter(Boolean) : []
+  if (listed.error || listed.status !== 0) {
+    throw new Error(`Failed to list guardrail test files: ${(listed.stderr || '').trim()}`)
+  }
+  return listed.stdout.split('\0').filter(Boolean)
 }
 
 function resolveGuardrailRunnerPaths(repoRoot) {
@@ -138,7 +141,9 @@ async function maybeRunGuardrailTests(repoRoot, baseSha, headSha, context, custo
   }
   const testFiles = guardrailTestFilesInRepo(repoRoot)
   if (testFiles.length === 0) {
-    return
+    throw new Error(
+      `Guardrail files changed, but no guardrail test files (${GUARDRAIL_DIR}/*.test.mjs) were found.`
+    )
   }
   const runTests = customRunner ?? defaultRunGuardrailTests
   await runTests(repoRoot, testFiles, context)
