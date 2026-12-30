@@ -3,17 +3,17 @@ import path from 'node:path'
 import { runGit } from './git-commands.mjs'
 import { GUARDRAIL_DIR, TEST_FILE_PATTERN } from './settings.mjs'
 
-const RESOLVE_EXTENSIONS = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx']
-const TS_SOURCE_TWINS = {
-  '.js': ['.ts', '.tsx'],
-  '.jsx': ['.tsx'],
-  '.mjs': ['.mts'],
-  '.cjs': ['.cts']
-}
-const IMPORT_ALIASES = [
+const RESOLVE_SUFFIXES = ['.ts', '.tsx', '.mts', '.mjs', '.js', '.jsx']
+const SOURCE_EXTENSION_TWINS = new Map([
+  ['.js', ['.ts', '.tsx']],
+  ['.jsx', ['.tsx']],
+  ['.mjs', ['.mts']],
+  ['.cjs', ['.cts']]
+])
+const RENDERER_ALIASES = new Map([
   ['@renderer/', 'src/renderer/src/'],
   ['@/', 'src/renderer/src/']
-]
+])
 const SPECIFIER_PATTERN =
   /(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|import\s+["']([^"']+)["']|require\(\s*["']([^"']+)["']\s*\))/g
 
@@ -83,9 +83,10 @@ function resolveWorkspaceBase(specifier, workspacePackages) {
 }
 
 function resolveImportBase(importer, specifier, workspacePackages) {
-  const alias = IMPORT_ALIASES.find(([prefix]) => specifier.startsWith(prefix))
-  if (alias) {
-    return alias[1] + specifier.slice(alias[0].length)
+  for (const [prefix, replacement] of RENDERER_ALIASES) {
+    if (specifier.startsWith(prefix)) {
+      return replacement + specifier.slice(prefix.length)
+    }
   }
   if (specifier.startsWith('.')) {
     return path.posix.join(path.posix.dirname(importer), specifier)
@@ -102,9 +103,9 @@ export function resolveImportTarget(importer, specifier, fileSet, workspacePacka
   const stem = ext ? base.slice(0, -ext.length) : base
   const candidates = [
     base,
-    ...(TS_SOURCE_TWINS[ext] ?? []).map((twin) => stem + twin),
-    ...RESOLVE_EXTENSIONS.map((suffix) => base + suffix),
-    ...RESOLVE_EXTENSIONS.map((suffix) => `${base}/index${suffix}`)
+    ...(SOURCE_EXTENSION_TWINS.get(ext) ?? []).map((twin) => stem + twin),
+    ...RESOLVE_SUFFIXES.map((suffix) => base + suffix),
+    ...RESOLVE_SUFFIXES.map((suffix) => `${base}/index${suffix}`)
   ]
   return candidates.find((candidate) => fileSet.has(candidate)) ?? null
 }

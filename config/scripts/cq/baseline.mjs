@@ -152,24 +152,7 @@ export function buildBaselineObject(params) {
 }
 
 export function serializeBaseline(baseline) {
-  const fnLines = baseline.crap.functions.map((entry) => `      ${JSON.stringify(entry)}`)
-  const fnBlock = fnLines.length === 0 ? '[]' : `[\n${fnLines.join(',\n')}\n    ]`
-  const top = {
-    schemaVersion: baseline.schemaVersion,
-    commit: baseline.commit,
-    settings: baseline.settings,
-    duplicates: baseline.duplicates,
-    suppressions: baseline.suppressions
-  }
-  const topJson = JSON.stringify(top, null, 2)
-  const crapSection = [
-    '  "crap": {',
-    `    "threshold": ${baseline.crap.threshold},`,
-    `    "derivedFrom": ${JSON.stringify(baseline.crap.derivedFrom)},`,
-    `    "functions": ${fnBlock}`,
-    '  }'
-  ].join('\n')
-  return `${topJson.slice(0, -2)},\n${crapSection}\n}\n`
+  return `${JSON.stringify(baseline, null, 2)}\n`
 }
 
 export function writeBaselineFile(repoRoot, baseline) {
