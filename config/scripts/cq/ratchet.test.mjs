@@ -293,6 +293,48 @@ describe('ratchet acceptance criteria (A1–A6)', () => {
     expect(dispatchRes.exitCode).toBe(0)
   })
 
+  it('A4: renaming a test file into production scope is checked as new production code', () => {
+    const { repo } = seedRatchetFixture()
+    const helperLines = [
+      "import test from 'node:test'",
+      "import assert from 'node:assert/strict'",
+      'export function movedHelper(a, b, c) {',
+      '  if (a > 0) {',
+      '    if (b > 0) return a + b',
+      '    return a',
+      '  }',
+      '  if (c > 0) return c',
+      '  return 0',
+      '}',
+      "test('helper self check', () => {",
+      '  assert.equal(movedHelper(1, 0, 0), 1)',
+      '})'
+    ]
+    writeFileSync(path.join(repo, 'src', 'helper.test.mjs'), `${helperLines.join('\n')}\n`)
+    gitText(repo, ['add', 'src/helper.test.mjs'])
+    gitText(repo, ['commit', '-m', 'add helper with a test'])
+    gitText(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+
+    for (const [branch, edit] of [
+      ['pure-rename', null],
+      ['edited-rename', '  return -1']
+    ]) {
+      gitText(repo, ['checkout', '-B', branch, 'main'])
+      gitText(repo, ['mv', 'src/helper.test.mjs', 'src/helper.mjs'])
+      if (edit) {
+        writeFileSync(
+          path.join(repo, 'src', 'helper.mjs'),
+          readFileSync(path.join(repo, 'src', 'helper.mjs'), 'utf8').replace('  return 0', edit)
+        )
+      }
+      gitText(repo, ['add', '.'])
+      gitText(repo, ['commit', '-m', `${branch} into production scope`])
+      const pushRes = gitRun(repo, ['push', 'origin', branch])
+      expect(pushRes.status, `${branch}: ${pushRes.stderr}`).not.toBe(0)
+      expect(`${pushRes.stderr}\n${pushRes.stdout}`).toMatch(/CRAP.*movedHelper/)
+    }
+  })
+
   it('A4: grandfathers a changed complexity 3-9 function when base already had CRAP >= 10', async () => {
     const { repo } = seedRatchetFixture()
     writeFileSync(

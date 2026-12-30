@@ -154,9 +154,18 @@ function classifyChangedRow(row, changedTests, prodByPath) {
     changedTests.push(row.path)
     return
   }
-  if (isProductionPath(row.path) && row.status !== 'R100') {
-    prodByPath.set(row.path, row)
+  if (!isProductionPath(row.path)) {
+    return
   }
+  const fromProduction = row.oldPath !== null && isProductionPath(row.oldPath)
+  if (fromProduction && row.status === 'R100') {
+    return
+  }
+  const movedIntoProduction = row.oldPath !== null && !fromProduction
+  prodByPath.set(
+    row.path,
+    movedIntoProduction ? { status: 'A', oldPath: null, path: row.path } : row
+  )
 }
 
 function collectChangedProductionEntries(repoRoot, baseTreeRef, headTreeRef, forkConflictFiles) {
