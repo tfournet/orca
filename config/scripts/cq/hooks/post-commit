@@ -1,0 +1,8 @@
+#!/bin/sh
+HOOK_NAME=$(basename "$0")
+COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || git rev-parse --git-common-dir 2>/dev/null) || exit 1
+TARGET="$COMMON_DIR/hooks/$HOOK_NAME"
+if [ -x "$TARGET" ]; then
+  exec "$TARGET" "$@"
+fi
+exit 0
