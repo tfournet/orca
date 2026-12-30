@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { resolveGitCommonDir } from './git-commands.mjs'
@@ -89,7 +89,7 @@ export function loadPinnedTypeScript(tools) {
 }
 
 export function loadCoverageConverters(tools) {
-  const c8Req = createRequire(tools.c8PackageJson)
+  const c8Req = createRequire(realpathSync(tools.c8PackageJson))
   return {
     v8ToIstanbul: c8Req('v8-to-istanbul'),
     v8Coverage: c8Req('@bcoe/v8-coverage')
