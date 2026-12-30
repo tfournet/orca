@@ -79,6 +79,23 @@ function initRootRunnerFixture(prefix, buildScript) {
   return repo
 }
 
+function initCloudFixture(prefix, scripts) {
+  const repo = initFixtureRepo(prefix)
+  const relayDir = path.join(repo, 'cloud', 'apps', 'relay')
+  mkdirSync(path.join(repo, 'cloud', 'node_modules'), { recursive: true })
+  writeFile(
+    path.join(repo, 'cloud', 'package.json'),
+    JSON.stringify({ name: 'orca-cloud', private: true })
+  )
+  writeFile(
+    path.join(relayDir, 'package.json'),
+    JSON.stringify({ name: '@orca-cloud/relay', scripts })
+  )
+  writeFile(path.join(relayDir, 'src', 'a.ts'), SCORE_SOURCE)
+  writeFile(path.join(relayDir, 'src', 'a.test.ts'), SCORE_TEST.replace('./score.mjs', './a.ts'))
+  return { repo, relayDir }
+}
+
 afterEach(() => temps.cleanup())
 
 describe('runner routing (root build, cloud package runner)', () => {
@@ -129,24 +146,12 @@ describe('runner routing (root build, cloud package runner)', () => {
   })
 
   it('does not let preparation coverage satisfy the missing-coverage check', async () => {
-    const repo = initFixtureRepo('cq-route-coverage-')
+    const { repo, relayDir } = initCloudFixture('cq-route-coverage-', {
+      pretest: 'node pretest.mjs',
+      test: 'no-node-process-here'
+    })
     copyPnpmCliInvocationIntoRepo(repo)
-    const relayDir = path.join(repo, 'cloud', 'apps', 'relay')
-    mkdirSync(path.join(repo, 'cloud', 'node_modules'), { recursive: true })
-    writeFile(
-      path.join(repo, 'cloud', 'package.json'),
-      JSON.stringify({ name: 'orca-cloud', private: true })
-    )
-    writeFile(
-      path.join(relayDir, 'package.json'),
-      JSON.stringify({
-        name: '@orca-cloud/relay',
-        scripts: { pretest: 'node pretest.mjs', test: 'no-node-process-here' }
-      })
-    )
     writeFile(path.join(relayDir, 'pretest.mjs'), '')
-    writeFile(path.join(relayDir, 'src', 'a.ts'), SCORE_SOURCE)
-    writeFile(path.join(relayDir, 'src', 'a.test.ts'), SCORE_TEST.replace('./score.mjs', './a.ts'))
     const fakeBin = path.join(repo, 'fake-bin')
     // Only the preparation step is a Node process; the test step writes no V8 coverage.
     writeExecutableFile(
@@ -174,22 +179,10 @@ describe('runner routing (root build, cloud package runner)', () => {
   })
 
   it('prepares and runs cloud tests through the nearest package test script with explicit selectors', async () => {
-    const repo = initFixtureRepo('cq-route-cloud-')
-    const relayDir = path.join(repo, 'cloud', 'apps', 'relay')
-    mkdirSync(path.join(repo, 'cloud', 'node_modules'), { recursive: true })
-    writeFile(
-      path.join(repo, 'cloud', 'package.json'),
-      JSON.stringify({ name: 'orca-cloud', private: true })
-    )
-    writeFile(
-      path.join(relayDir, 'package.json'),
-      JSON.stringify({
-        name: '@orca-cloud/relay',
-        scripts: { pretest: 'node pretest-placeholder.mjs', test: 'node runner-placeholder.mjs' }
-      })
-    )
-    writeFile(path.join(relayDir, 'src', 'a.ts'), SCORE_SOURCE)
-    writeFile(path.join(relayDir, 'src', 'a.test.ts'), SCORE_TEST.replace('./score.mjs', './a.ts'))
+    const { repo } = initCloudFixture('cq-route-cloud-', {
+      pretest: 'node pretest-placeholder.mjs',
+      test: 'node runner-placeholder.mjs'
+    })
     writeFile(path.join(repo, 'cloud', 'mini-vitest.mjs'), MINI_VITEST)
     copyPnpmCliInvocationIntoRepo(repo)
     const fakeBin = path.join(repo, 'fake-bin')
@@ -224,12 +217,7 @@ describe('runner routing (root build, cloud package runner)', () => {
   })
 
   it('runs pnpm exactly as the repository resolver says and fails closed when that resolver is missing', async () => {
-    const repo = initFixtureRepo('cq-route-resolver-')
-    writeFile(
-      path.join(repo, 'cloud', 'apps', 'relay', 'package.json'),
-      JSON.stringify({ name: '@orca-cloud/relay', scripts: { test: 'vitest run' } })
-    )
-    mkdirSync(path.join(repo, 'cloud', 'node_modules'), { recursive: true })
+    const { repo } = initCloudFixture('cq-route-resolver-', { test: 'vitest run' })
     const group = {
       area: 'cloud',
       packageDir: 'cloud/apps/relay',
