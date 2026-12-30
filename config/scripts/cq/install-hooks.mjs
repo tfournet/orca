@@ -22,6 +22,7 @@ import {
 import { areToolsReady, resolveTools, toolsInstallDir } from './tools-runtime.mjs'
 
 const HUSKY_SHIM_ENTRY = '.husky/pre-push'
+const HUSKY_RUNNER_ENTRY = '.husky/_/pre-push'
 
 function huskyShimContent() {
   return `${[
@@ -38,6 +39,23 @@ function huskyShimContent() {
     'fi',
     'exec sh "$HOOK" "$@"'
   ].join('\n')}\n`
+}
+
+function huskyRunnerContent() {
+  return `${[
+    '#!/bin/sh',
+    HOOK_OWNERSHIP_MARKER,
+    '[ "${HUSKY:-}" = "0" ] && exit 0',
+    'exec sh -e "$(dirname "$0")/../pre-push" "$@"'
+  ].join('\n')}\n`
+}
+
+function writeOwnedScript(filePath, content) {
+  if (!existsSync(filePath) || readFileSync(filePath, 'utf8') !== content) {
+    mkdirSync(path.dirname(filePath), { recursive: true })
+    writeFileSync(filePath, content, { mode: 0o755 })
+    chmodSync(filePath, 0o755)
+  }
 }
 
 function isHuskyPath(hooksPath) {
@@ -59,34 +77,38 @@ function readLocalHooksPath(repoRoot) {
   return res.status === 0 && res.stdout.trim() ? res.stdout.trim() : null
 }
 
-function isOwnedShim(shimPath) {
-  if (!existsSync(shimPath)) {
+function isOwnedHook(filePath) {
+  if (!existsSync(filePath)) {
     return false
   }
-  return readFileSync(shimPath, 'utf8').includes(HOOK_OWNERSHIP_MARKER)
+  return readFileSync(filePath, 'utf8').includes(HOOK_OWNERSHIP_MARKER)
 }
 
 function ensureHuskyShim(repoRoot) {
   const shimPath = path.join(repoRoot, HUSKY_SHIM_ENTRY)
-  if (existsSync(shimPath) && !isOwnedShim(shimPath)) {
+  if (existsSync(shimPath) && !isOwnedHook(shimPath)) {
     throw new Error(
       `Existing ${HUSKY_SHIM_ENTRY} is not guardrail-owned. Integrate config/scripts/cq/hooks/pre-push manually (see config/scripts/cq/README.md).`
     )
   }
-  const desired = huskyShimContent()
-  if (!existsSync(shimPath) || readFileSync(shimPath, 'utf8') !== desired) {
-    mkdirSync(path.dirname(shimPath), { recursive: true })
-    writeFileSync(shimPath, desired, { mode: 0o755 })
-    chmodSync(shimPath, 0o755)
-  }
-  addExcludeEntry(repoRoot, HUSKY_SHIM_ENTRY)
+  writeOwnedScript(shimPath, huskyShimContent())
+  writeExcludeEntries(repoRoot, [HUSKY_SHIM_ENTRY])
 }
 
-function addExcludeEntry(repoRoot, entry) {
+function ensureHuskyRunner(repoRoot) {
+  const runnerPath = path.join(repoRoot, HUSKY_RUNNER_ENTRY)
+  if (existsSync(runnerPath) && !isOwnedHook(runnerPath)) {
+    return
+  }
+  writeOwnedScript(runnerPath, huskyRunnerContent())
+  writeExcludeEntries(repoRoot, [HUSKY_SHIM_ENTRY, HUSKY_RUNNER_ENTRY])
+}
+
+function writeExcludeEntries(repoRoot, entries) {
   const excludePath = resolveGitPath(repoRoot, 'info/exclude')
   mkdirSync(path.dirname(excludePath), { recursive: true })
   const existing = existsSync(excludePath) ? readFileSync(excludePath, 'utf8') : ''
-  const block = `${EXCLUDE_MARKER_START}\n${entry}\n${EXCLUDE_MARKER_END}\n`
+  const block = `${[EXCLUDE_MARKER_START, ...entries, EXCLUDE_MARKER_END].join('\n')}\n`
   if (existing.includes(block)) {
     return
   }
@@ -169,6 +191,7 @@ function installHooks(repoRoot) {
 
   if (effective.value && isHuskyPath(effective.value)) {
     ensureHuskyShim(repoRoot)
+    ensureHuskyRunner(repoRoot)
   } else if (!effective.value) {
     if (huskyDirExists) {
       ensureHuskyShim(repoRoot)
@@ -195,9 +218,14 @@ function verifyHuskyCheck(repoRoot, hooksPathValue) {
     )
   }
   const shimPath = path.join(repoRoot, HUSKY_SHIM_ENTRY)
-  if (!isOwnedShim(shimPath)) {
+  if (!isOwnedHook(shimPath)) {
     throw new Error(
       `Husky is active (${hooksPathValue}) but guardrail-owned ${HUSKY_SHIM_ENTRY} is missing.`
+    )
+  }
+  if (!existsSync(path.join(repoRoot, HUSKY_RUNNER_ENTRY))) {
+    throw new Error(
+      `Husky is active (${hooksPathValue}) but ${HUSKY_RUNNER_ENTRY} is missing in this worktree, so Git runs no pre-push hook. Run: sh config/scripts/cq/install-hooks.sh`
     )
   }
 }
@@ -227,8 +255,12 @@ function uninstallHooks(repoRoot) {
     runGitOrThrow(repoRoot, ['config', '--local', '--unset', 'core.hooksPath'])
   }
   const shimPath = path.join(repoRoot, HUSKY_SHIM_ENTRY)
-  if (isOwnedShim(shimPath)) {
+  if (isOwnedHook(shimPath)) {
     unlinkSync(shimPath)
+  }
+  const runnerPath = path.join(repoRoot, HUSKY_RUNNER_ENTRY)
+  if (isOwnedHook(runnerPath)) {
+    unlinkSync(runnerPath)
   }
   removeExcludeEntry(repoRoot)
   console.log('cq install-hooks: uninstalled guardrail-owned hooks and configuration.')

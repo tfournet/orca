@@ -3,13 +3,40 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   copyGuardrailsIntoRepo,
+  createBareAndWorkRepo,
   createTempTracker,
+  finalizeSeededRepo,
+  gitRun,
   gitText,
   initTestRepo,
   runCqInstaller
 } from './test-repo-harness.mjs'
 
 const temps = createTempTracker()
+
+const HUSKY_RUNNER = [
+  '#!/usr/bin/env sh',
+  'n=$(basename "$0")',
+  's="$(dirname "$0")/../$n"',
+  '[ ! -f "$s" ] && exit 0',
+  '[ "${HUSKY-}" = "0" ] && exit 0',
+  'exec sh -e "$s" "$@"',
+  ''
+].join('\n')
+
+function seedHuskyWorktreeFixture(prefix) {
+  const { repo, bare } = createBareAndWorkRepo(temps, prefix)
+  mkdirSync(path.join(repo, '.husky', '_'), { recursive: true })
+  for (const hook of ['pre-commit', 'pre-push']) {
+    writeFileSync(path.join(repo, '.husky', '_', hook), HUSKY_RUNNER, { mode: 0o755 })
+    chmodSync(path.join(repo, '.husky', '_', hook), 0o755)
+  }
+  writeFileSync(path.join(repo, '.husky', '_', '.gitignore'), '*\n')
+  gitText(repo, ['config', '--local', 'core.hooksPath', '.husky/_'])
+  writeFileSync(path.join(repo, 'src', 'app.mjs'), 'export const value = 1\n')
+  finalizeSeededRepo(repo, 'husky seed')
+  return { repo, bare }
+}
 
 function seedFixtureRepo() {
   const dir = temps.makeDir('cq-install-repo-')
@@ -100,6 +127,41 @@ describe('install-hooks (A11)', () => {
     expect(existsSync(path.join(repo, '.husky', 'pre-commit'))).toBe(true)
     const excludeContent = readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8')
     expect(excludeContent).not.toContain('.husky/pre-push')
+  })
+
+  it('makes Git run the gate in a linked worktree that shares Husky hooksPath without a local runner', () => {
+    const { repo } = seedHuskyWorktreeFixture('cq-husky-wt')
+    const worktree = temps.makeDir('cq-husky-linked-')
+    rmSync(worktree, { recursive: true, force: true })
+    gitText(repo, ['worktree', 'add', '-b', 'wt-branch', worktree])
+    const runnerPath = path.join(worktree, '.husky', '_', 'pre-push')
+    expect(existsSync(runnerPath)).toBe(false)
+
+    expect(runCqInstaller(worktree).status).toBe(0)
+    expect(runCqInstaller(worktree).status).toBe(0)
+    expect(runCqInstaller(worktree, ['--check']).status).toBe(0)
+    expect(existsSync(runnerPath)).toBe(true)
+    expect(gitText(worktree, ['status', '--porcelain'])).toBe('')
+
+    const marker = ['oxlint', 'disable-next-line'].join('-')
+    writeFileSync(path.join(worktree, 'src', 'sup.mjs'), `// ${marker}\nexport const s = 1\n`)
+    gitText(worktree, ['add', '.'])
+    gitText(worktree, ['commit', '-m', 'add suppression from worktree'])
+    const pushRes = gitRun(worktree, ['push', '-u', 'origin', 'wt-branch'])
+    expect(pushRes.status).not.toBe(0)
+    expect(`${pushRes.stderr}\n${pushRes.stdout}`).toMatch(/suppressions total increased/)
+
+    rmSync(runnerPath)
+    const missingRunner = runCqInstaller(worktree, ['--check'])
+    expect(missingRunner.status).not.toBe(0)
+    expect(missingRunner.stderr).toMatch(/runs no pre-push hook/i)
+
+    writeFileSync(runnerPath, HUSKY_RUNNER, { mode: 0o755 })
+    chmodSync(runnerPath, 0o755)
+    expect(runCqInstaller(worktree, ['--check']).status).toBe(0)
+    expect(runCqInstaller(worktree, ['--uninstall']).status).toBe(0)
+    expect(existsSync(path.join(worktree, '.husky', 'pre-push'))).toBe(false)
+    expect(readFileSync(runnerPath, 'utf8')).toBe(HUSKY_RUNNER)
   })
 
   it('refuses unknown custom hooksPath and unowned .husky/pre-push without altering anything', () => {
