@@ -1,6 +1,6 @@
-import { spawnSync } from 'node:child_process'
 import path from 'node:path'
-import { UPSTREAM_REPO_SLUG } from './settings.mjs'
+import { SUBPROCESS_TIMEOUTS_MS, UPSTREAM_REPO_SLUG } from './settings.mjs'
+import { runSubprocess } from './subprocess.mjs'
 
 const GIT_LOCATION_ENV_VARS = [
   'GIT_DIR',
@@ -32,13 +32,14 @@ export function cleanGitEnv(sourceEnv) {
 
 export function runGit(cwd, args, extraEnv, input) {
   const env = extraEnv ? { ...process.env, ...extraEnv } : process.env
-  return spawnSync('git', args, {
+  return runSubprocess('git', args, {
     cwd,
     env,
     input,
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,
-    windowsHide: true
+    label: `git ${args[0]}`,
+    timeoutMs: SUBPROCESS_TIMEOUTS_MS.git
   })
 }
 
@@ -49,9 +50,6 @@ function formatGitFailure(args, result) {
 
 export function runGitOrThrow(cwd, args, input) {
   const result = runGit(cwd, args, undefined, input)
-  if (result.error) {
-    throw new Error(`git ${args[0]} failed to start: ${result.error.message}`)
-  }
   if (result.status !== 0) {
     throw new Error(formatGitFailure(args, result))
   }

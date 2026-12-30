@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -15,7 +14,8 @@ import {
   resolveForkBase,
   validatePushedRefs
 } from './pre-push-refs.mjs'
-import { GUARDRAIL_DIR, HOOKS_DIR } from './settings.mjs'
+import { GUARDRAIL_DIR, HOOKS_DIR, SUBPROCESS_TIMEOUTS_MS } from './settings.mjs'
+import { runSubprocess } from './subprocess.mjs'
 import { resolveTestRunnerSpec } from './test-runner-routing.mjs'
 import { resolveTools } from './tools-runtime.mjs'
 import { acquireWorktreeLock } from './worktree-lock.mjs'
@@ -54,15 +54,14 @@ function runChainedPrePushHook(hookPath, repoRoot, remoteName, remoteUrl, rawStd
   if (remoteUrl !== undefined) {
     args.push(remoteUrl)
   }
-  const result = spawnSync(hookPath, args, {
+  const result = runSubprocess(hookPath, args, {
     cwd: repoRoot,
     input: rawStdin,
     stdio: ['pipe', 'inherit', 'inherit'],
-    windowsHide: true
+    label: 'Chained pre-push hook',
+    timeoutMs: SUBPROCESS_TIMEOUTS_MS.hook,
+    ignoreErrorCodes: ['EPIPE']
   })
-  if (result.error && result.error.code !== 'EPIPE') {
-    throw new Error(`Chained pre-push hook failed to start: ${result.error.message}`)
-  }
   if (result.signal) {
     throw new Error(`Chained pre-push hook terminated by signal ${result.signal}`)
   }
@@ -101,14 +100,15 @@ function defaultRunGuardrailTests(repoRoot, testFiles) {
     packageDir: '.',
     files: testFiles
   })
-  const result = spawnSync(run.command, run.args, {
+  const result = runSubprocess(run.command, run.args, {
     cwd: run.cwd,
     shell: run.shell,
     env: { ...process.env, ORCA_VITEST_ISOLATE_EVERY_FILE: '1' },
     stdio: 'inherit',
-    windowsHide: true
+    label: 'Guardrail tests',
+    timeoutMs: SUBPROCESS_TIMEOUTS_MS.tests
   })
-  if (result.status !== 0) {
+  if (result.signal || result.status !== 0) {
     throw new Error(`Guardrail tests failed with status ${result.status ?? result.signal}`)
   }
 }

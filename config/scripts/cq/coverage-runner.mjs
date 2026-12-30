@@ -1,9 +1,10 @@
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { toPosix } from './file-scope.mjs'
+import { SUBPROCESS_TIMEOUTS_MS } from './settings.mjs'
+import { runSubprocess } from './subprocess.mjs'
 import { classifyTestRunner } from './test-selection.mjs'
 import { resolveTestRunnerSpec } from './test-runner-routing.mjs'
 import { loadCoverageConverters } from './tools-runtime.mjs'
@@ -206,18 +207,15 @@ function outputTail(result) {
 }
 
 function spawnStep(step, env) {
-  const run = spawnSync(step.command, step.args, {
+  return runSubprocess(step.command, step.args, {
     cwd: step.cwd,
     env,
     shell: step.shell,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true
+    label: 'Test runner step',
+    timeoutMs: SUBPROCESS_TIMEOUTS_MS.tests
   })
-  if (run.error) {
-    throw new Error(`Test runner step failed to start: ${run.error.message}`)
-  }
-  return run
 }
 
 function runPreparationSteps(steps, env) {

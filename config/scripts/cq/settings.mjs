@@ -10,6 +10,14 @@ export const TOOL_VERSIONS = Object.freeze({
   typescript: '6.0.3'
 })
 
+export const SUBPROCESS_TIMEOUTS_MS = Object.freeze({
+  git: 2 * 60_000,
+  scan: 20 * 60_000,
+  tests: 15 * 60_000,
+  hook: 10 * 60_000,
+  install: 10 * 60_000
+})
+
 export const SOURCE_EXTENSIONS = Object.freeze([
   '.ts',
   '.tsx',

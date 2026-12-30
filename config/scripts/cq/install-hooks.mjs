@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
@@ -17,9 +16,11 @@ import {
   EXCLUDE_MARKER_START,
   HOOK_OWNERSHIP_MARKER,
   HOOKS_DIR,
+  SUBPROCESS_TIMEOUTS_MS,
   TOOLS_MANIFEST_DIR
 } from './settings.mjs'
-import { areToolsReady, resolveTools, toolsInstallDir } from './tools-runtime.mjs'
+import { runSubprocess } from './subprocess.mjs'
+import { areToolsReady, pnpmInvocation, resolveTools, toolsInstallDir } from './tools-runtime.mjs'
 
 const HUSKY_SHIM_ENTRY = '.husky/pre-push'
 const HUSKY_RUNNER_ENTRY = '.husky/_/pre-push'
@@ -158,29 +159,26 @@ function copyToolsManifest(sourceDir, targetDir) {
   }
 }
 
-function formatPnpmFailure(res) {
-  if (res.error) {
-    return res.error.message
-  }
-  return [res.stdout, res.stderr].filter(Boolean).join('').trim()
-}
-
 function installIsolatedTools(repoRoot) {
   if (areToolsReady(repoRoot)) {
     return
   }
   const targetDir = toolsInstallDir(repoRoot)
   copyToolsManifest(path.join(repoRoot, TOOLS_MANIFEST_DIR), targetDir)
-  const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
+  const { command, shell } = pnpmInvocation()
   const corepackHome = process.env.COREPACK_HOME || path.join(os.homedir(), '.cache', 'corepack')
-  const res = spawnSync(pnpmCmd, ['install', '--frozen-lockfile', '--ignore-scripts'], {
+  const res = runSubprocess(command, ['install', '--frozen-lockfile', '--ignore-scripts'], {
     cwd: targetDir,
+    shell,
     env: { ...process.env, COREPACK_HOME: corepackHome },
     encoding: 'utf8',
-    windowsHide: true
+    label: 'pnpm install',
+    timeoutMs: SUBPROCESS_TIMEOUTS_MS.install
   })
-  if (res.error || res.status !== 0) {
-    throw new Error(`Failed to install isolated tools in ${targetDir}: ${formatPnpmFailure(res)}`)
+  if (res.status !== 0) {
+    throw new Error(
+      `Failed to install isolated tools in ${targetDir}: ${[res.stdout, res.stderr].filter(Boolean).join('').trim()}`
+    )
   }
   resolveTools(repoRoot)
 }

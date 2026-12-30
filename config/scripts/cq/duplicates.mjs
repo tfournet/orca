@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { JSCPD_SETTINGS } from './settings.mjs'
+import { JSCPD_SETTINGS, SUBPROCESS_TIMEOUTS_MS } from './settings.mjs'
+import { runSubprocess } from './subprocess.mjs'
 
 const REPORT_FILENAME = 'jscpd-report.json'
 const METRIC_KEYS = ['clones', 'duplicatedLines', 'duplicatedTokens']
@@ -72,9 +72,6 @@ function formatJscpdExitError(result) {
 }
 
 function assertJscpdSucceeded(result) {
-  if (result.error) {
-    throw new Error(`jscpd failed to start: ${result.error.message}`)
-  }
   if (result.signal || result.status !== 0) {
     throw new Error(formatJscpdExitError(result))
   }
@@ -88,11 +85,12 @@ export function runDuplicateScan(scanDir, tools, tempDir) {
   writeFileSync(configPath, '{}\n')
 
   const args = [tools.jscpdBin, ...jscpdArguments(configPath, outputDir)]
-  const result = spawnSync(process.execPath, args, {
+  const result = runSubprocess(process.execPath, args, {
     cwd: scanDir,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
-    windowsHide: true
+    label: 'jscpd',
+    timeoutMs: SUBPROCESS_TIMEOUTS_MS.scan
   })
   assertJscpdSucceeded(result)
 

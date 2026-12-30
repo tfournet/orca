@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { runGit, runGitOrThrow } from './git-commands.mjs'
@@ -7,8 +6,10 @@ import {
   EXCLUDED_DIRECTORIES,
   FIXTURE_FILE_PATTERN,
   SOURCE_EXTENSIONS,
+  SUBPROCESS_TIMEOUTS_MS,
   TEST_FILE_PATTERN
 } from './settings.mjs'
+import { runSubprocess } from './subprocess.mjs'
 
 const EXTENSION_SET = new Set(SOURCE_EXTENSIONS)
 const EXCLUDED_DIR_SET = new Set(EXCLUDED_DIRECTORIES)
@@ -175,13 +176,14 @@ function readNextBatchEntry(buffer, offset, entry) {
 
 function writeBatchBlobs(repoRoot, batchEntries, targetDir) {
   const input = `${batchEntries.map((entry) => entry.oid).join('\n')}\n`
-  const result = spawnSync('git', ['cat-file', '--batch'], {
+  const result = runSubprocess('git', ['cat-file', '--batch'], {
     cwd: repoRoot,
     input,
     maxBuffer: 256 * 1024 * 1024,
-    windowsHide: true
+    label: 'git cat-file --batch',
+    timeoutMs: SUBPROCESS_TIMEOUTS_MS.git
   })
-  if (result.error || result.status !== 0) {
+  if (result.status !== 0) {
     const errText = result.error?.message ?? result.stderr?.toString('utf8') ?? ''
     throw new Error(`git cat-file --batch failed: ${errText}`)
   }

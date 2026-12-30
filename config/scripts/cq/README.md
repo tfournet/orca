@@ -48,6 +48,10 @@ Pinned tools (`jscpd@5.4.3`, `c8@12.0.0`, `typescript@6.0.3`) are declared in `c
 
 Every run uses at most 2 workers and explicit test files. Coverage runs under Node because Bun workers write no V8 coverage; a test that ran but produced no coverage data fails the check. Missing mobile or cloud dependencies fail with the matching `pnpm --dir <area> install` command.
 
+## Subprocess Timeouts
+
+Every spawned process is killed and the check fails with a timeout error once it exceeds its limit (`SUBPROCESS_TIMEOUTS_MS` in `settings.mjs`): git 2 minutes, the duplicate scan 20, test runs 15, a chained pre-push hook 10, and the isolated tool install 10.
+
 ## Upstream Synchronization
 
 When syncing commits from a local remote whose URL is `https://github.com/stablyai/orca.git`:
