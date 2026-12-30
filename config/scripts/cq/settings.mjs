@@ -51,6 +51,7 @@ export const DEFAULT_FORK_BASE_REF = 'refs/remotes/origin/main'
 export const HOOK_OWNERSHIP_MARKER = '# cq-guardrail-owned'
 export const EXCLUDE_MARKER_START = '# cq-guardrail-start'
 export const EXCLUDE_MARKER_END = '# cq-guardrail-end'
+export const EMPTY_STDIN_REFUSAL = 'Refusing empty pre-push stdin'
 
 export const TEST_FILE_PATTERN = /\.(?:test|spec|e2e|bench|eval)\.[cm]?[jt]sx?$/
 export const DECLARATION_FILE_PATTERN = /\.d\.[cm]?ts$/

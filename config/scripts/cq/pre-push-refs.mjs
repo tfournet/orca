@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { isUpstreamUrl, resolveObjectHashLength, runGit, sanitizeUrl } from './git-commands.mjs'
-import { DEFAULT_FORK_BASE_REF, FORK_BASE_CONFIG_KEY } from './settings.mjs'
+import { DEFAULT_FORK_BASE_REF, EMPTY_STDIN_REFUSAL, FORK_BASE_CONFIG_KEY } from './settings.mjs'
 
 function isValidHexOid(value, hashLength) {
   if (typeof value !== 'string' || value.length !== hashLength) {
@@ -44,7 +44,7 @@ export function parsePrePushStdin(rawText, hashLength) {
   const lines = rawText.split(/\r?\n/).filter((line) => line.trim().length > 0)
   if (lines.length === 0) {
     throw new Error(
-      'Refusing empty pre-push stdin. Use node config/scripts/cq/ratchet.mjs for manual checks.'
+      `${EMPTY_STDIN_REFUSAL}. Use node config/scripts/cq/ratchet.mjs for manual checks.`
     )
   }
   const refs = Object.freeze(lines.map((line) => parseRefLine(line, hashLength)))

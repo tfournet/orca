@@ -167,6 +167,30 @@ describe('install-hooks (A11)', () => {
     expect(readFileSync(runnerPath, 'utf8')).toBe(HUSKY_RUNNER)
   })
 
+  it('A11: --check fails when the Husky runner is not executable or does not forward to the guardrail hook', () => {
+    const { repo } = seedHuskyWorktreeFixture('cq-husky-runner')
+    const runnerPath = path.join(repo, '.husky', '_', 'pre-push')
+    expect(runCqInstaller(repo, ['--check']).status).toBe(0)
+
+    if (process.platform !== 'win32') {
+      chmodSync(runnerPath, 0o644)
+      const notExecutable = runCqInstaller(repo, ['--check'])
+      expect(notExecutable.status).not.toBe(0)
+      expect(notExecutable.stderr).toMatch(/not executable/i)
+      chmodSync(runnerPath, 0o755)
+    }
+
+    writeFileSync(runnerPath, '#!/bin/sh\nexit 0\n')
+    chmodSync(runnerPath, 0o755)
+    const notForwarding = runCqInstaller(repo, ['--check'])
+    expect(notForwarding.status).not.toBe(0)
+    expect(notForwarding.stderr).toMatch(/forward/i)
+
+    writeFileSync(runnerPath, HUSKY_RUNNER)
+    chmodSync(runnerPath, 0o755)
+    expect(runCqInstaller(repo, ['--check']).status).toBe(0)
+  })
+
   it('A11: loads without the pnpm resolver and fails closed, before running pnpm, when tools must be installed', () => {
     const repo = seedFixtureRepo()
     rmSync(path.join(repo, '.git', 'cq-tools'))

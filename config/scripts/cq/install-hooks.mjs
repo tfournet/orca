@@ -1,5 +1,7 @@
 import {
+  accessSync,
   chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -12,6 +14,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveGitPath, resolveRepoRoot, runGit, runGitOrThrow } from './git-commands.mjs'
 import {
+  EMPTY_STDIN_REFUSAL,
   EXCLUDE_MARKER_END,
   EXCLUDE_MARKER_START,
   HOOK_OWNERSHIP_MARKER,
@@ -199,6 +202,7 @@ async function installHooks(repoRoot) {
   if (effective.value && isHuskyPath(effective.value)) {
     ensureHuskyShim(repoRoot)
     ensureHuskyRunner(repoRoot)
+    verifyHuskyRunner(repoRoot, effective.value)
   } else if (!effective.value) {
     if (huskyDirExists) {
       ensureHuskyShim(repoRoot)
@@ -218,6 +222,50 @@ async function installHooks(repoRoot) {
   console.log('cq install-hooks: hooks and isolated tools are installed.')
 }
 
+function isExecutableFile(filePath) {
+  try {
+    accessSync(filePath, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function runnerForwardsToGate(repoRoot) {
+  const viaShell = process.platform === 'win32'
+  const probe = runSubprocess(
+    viaShell ? 'sh' : HUSKY_RUNNER_ENTRY,
+    viaShell ? [HUSKY_RUNNER_ENTRY] : [],
+    {
+      cwd: repoRoot,
+      input: '',
+      encoding: 'utf8',
+      label: `Husky runner ${HUSKY_RUNNER_ENTRY}`,
+      timeoutMs: SUBPROCESS_TIMEOUTS_MS.hook
+    }
+  )
+  return `${probe.stdout}${probe.stderr}`.includes(EMPTY_STDIN_REFUSAL)
+}
+
+function verifyHuskyRunner(repoRoot, hooksPathValue) {
+  const runnerPath = path.join(repoRoot, HUSKY_RUNNER_ENTRY)
+  if (!existsSync(runnerPath)) {
+    throw new Error(
+      `Husky is active (${hooksPathValue}) but ${HUSKY_RUNNER_ENTRY} is missing in this worktree, so Git runs no pre-push hook. Run: sh config/scripts/cq/install-hooks.sh`
+    )
+  }
+  if (process.platform !== 'win32' && !isExecutableFile(runnerPath)) {
+    throw new Error(
+      `Husky is active (${hooksPathValue}) but ${HUSKY_RUNNER_ENTRY} is not executable, so Git ignores it. Run: chmod +x ${HUSKY_RUNNER_ENTRY}`
+    )
+  }
+  if (!runnerForwardsToGate(repoRoot)) {
+    throw new Error(
+      `Husky is active (${hooksPathValue}) but ${HUSKY_RUNNER_ENTRY} does not forward to ${HOOKS_DIR}/pre-push, so Git never runs the guardrails. Call sh "$(git rev-parse --show-toplevel)/${HOOKS_DIR}/pre-push" "$@" from it (see config/scripts/cq/README.md).`
+    )
+  }
+}
+
 function verifyHuskyCheck(repoRoot, hooksPathValue) {
   if (process.env.HUSKY === '0') {
     throw new Error(
@@ -230,11 +278,7 @@ function verifyHuskyCheck(repoRoot, hooksPathValue) {
       `Husky is active (${hooksPathValue}) but guardrail-owned ${HUSKY_SHIM_ENTRY} is missing.`
     )
   }
-  if (!existsSync(path.join(repoRoot, HUSKY_RUNNER_ENTRY))) {
-    throw new Error(
-      `Husky is active (${hooksPathValue}) but ${HUSKY_RUNNER_ENTRY} is missing in this worktree, so Git runs no pre-push hook. Run: sh config/scripts/cq/install-hooks.sh`
-    )
-  }
+  verifyHuskyRunner(repoRoot, hooksPathValue)
 }
 
 function checkHooks(repoRoot) {
