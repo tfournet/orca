@@ -38,13 +38,18 @@ describe('pnpm invocation', () => {
     })
 
     const pnpmHome = path.win32.join(repo, 'pnpm-home')
-    expect(
-      await loadPnpmInvocation(repo, {
+    const windows = await withNpmExecpath('', () =>
+      loadPnpmInvocation(repo, {
         platform: 'win32',
         pnpmHome,
         fileExists: (candidate) => candidate === path.win32.join(pnpmHome, 'pnpm.exe')
       })
-    ).toEqual({ command: path.win32.join(pnpmHome, 'pnpm.exe'), prefixArgs: [], shell: false })
+    )
+    expect(windows).toEqual({
+      command: path.win32.join(pnpmHome, 'pnpm.exe'),
+      prefixArgs: [],
+      shell: false
+    })
   })
 })
 
