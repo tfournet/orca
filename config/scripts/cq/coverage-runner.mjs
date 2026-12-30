@@ -9,6 +9,7 @@ import { loadCoverageConverters } from './tools-runtime.mjs'
 
 const PRELOAD_URL = pathToFileURL(path.join(import.meta.dirname, 'v8-coverage-preload.mjs')).href
 const INLINE_MAP_PATTERN = /\/\/# sourceMappingURL=data:application\/json;[^,]*,([A-Za-z0-9+/=]+)/
+const V8_PID_PATTERN = /^coverage-(\d+)-/
 
 function buildRunnerSpec(repoRoot, area, packageDir, files) {
   if (area === 'mobile') {
@@ -84,39 +85,9 @@ function parseSourceMapFromCode(code) {
   }
 }
 
-function readVmMetadata(metaDir) {
-  const combined = {}
-  if (!existsSync(metaDir)) {
-    return combined
-  }
-  for (const file of readdirSync(metaDir)) {
-    if (!file.endsWith('.json')) {
-      continue
-    }
-    const parsed = JSON.parse(readFileSync(path.join(metaDir, file), 'utf8'))
-    Object.assign(combined, parsed)
-  }
-  return combined
-}
-
-function readMergedV8Coverage(v8Dir, v8Coverage) {
-  if (!existsSync(v8Dir)) {
-    return []
-  }
-  const processCovs = []
-  for (const file of readdirSync(v8Dir)) {
-    if (!file.endsWith('.json')) {
-      continue
-    }
-    const parsed = JSON.parse(readFileSync(path.join(v8Dir, file), 'utf8'))
-    if (Array.isArray(parsed?.result)) {
-      processCovs.push({ result: parsed.result })
-    }
-  }
-  if (processCovs.length === 0) {
-    return []
-  }
-  return v8Coverage.mergeProcessCovs(processCovs).result
+function readPidMeta(metaDir, pid) {
+  const metaPath = path.join(metaDir, `meta-${pid}.json`)
+  return existsSync(metaPath) ? JSON.parse(readFileSync(metaPath, 'utf8')) : {}
 }
 
 function scriptPathFromUrl(url) {
@@ -133,47 +104,164 @@ function scriptPathFromUrl(url) {
   return path.isAbsolute(url) ? path.resolve(url) : null
 }
 
+function addScriptToBucket(buckets, absPath, meta, script) {
+  const variantKey = meta
+    ? `${absPath}\0vm:${meta.startOffset}:${meta.code.length}`
+    : `${absPath}\0native`
+  if (!buckets.has(variantKey)) {
+    buckets.set(variantKey, { absPath, meta, scripts: [] })
+  }
+  buckets.get(variantKey).scripts.push(script)
+}
+
+function getPidMeta(metaDir, metaCache, file) {
+  const pid = V8_PID_PATTERN.exec(file)?.[1] ?? file
+  if (!metaCache.has(pid)) {
+    metaCache.set(pid, readPidMeta(metaDir, pid))
+  }
+  return metaCache.get(pid)
+}
+
+function addScriptsFromV8File(file, v8Dir, metaDir, metaCache, targetAbsMap, buckets) {
+  if (!file.endsWith('.json')) {
+    return false
+  }
+  const parsed = JSON.parse(readFileSync(path.join(v8Dir, file), 'utf8'))
+  if (!Array.isArray(parsed?.result)) {
+    return false
+  }
+  const pidMeta = getPidMeta(metaDir, metaCache, file)
+  for (const script of parsed.result) {
+    const absPath = scriptPathFromUrl(script.url)
+    if (absPath && targetAbsMap.has(absPath)) {
+      addScriptToBucket(buckets, absPath, pidMeta[absPath] ?? null, script)
+    }
+  }
+  return true
+}
+
+function collectScriptBuckets(v8Dir, metaDir, targetAbsMap) {
+  const buckets = new Map()
+  const metaCache = new Map()
+  let totalFiles = 0
+  for (const file of readdirSync(v8Dir)) {
+    if (addScriptsFromV8File(file, v8Dir, metaDir, metaCache, targetAbsMap, buckets)) {
+      totalFiles += 1
+    }
+  }
+  return { totalFiles, buckets }
+}
+
+function locSig(loc) {
+  return `${loc.start.line}:${loc.start.column}:${loc.end.line}:${loc.end.column}`
+}
+
+function mergeSimpleMap(targetMap, targetCounts, incomingMap, incomingCounts, locOf) {
+  const idBySig = new Map()
+  for (const [id, entry] of Object.entries(targetMap)) {
+    idBySig.set(locSig(locOf(entry)), id)
+  }
+  let nextId = Object.keys(targetMap).length
+  for (const [id, entry] of Object.entries(incomingMap)) {
+    const sig = locSig(locOf(entry))
+    const existingId = idBySig.get(sig)
+    if (existingId !== undefined) {
+      targetCounts[existingId] = (targetCounts[existingId] ?? 0) + (incomingCounts[id] ?? 0)
+    } else {
+      const assigned = String(nextId++)
+      targetMap[assigned] = entry
+      targetCounts[assigned] = incomingCounts[id] ?? 0
+      idBySig.set(sig, assigned)
+    }
+  }
+}
+
+function rangeHasCoveredStatement(loc, statementMap, counts) {
+  for (const [id, stmtLoc] of Object.entries(statementMap)) {
+    if (
+      (counts[id] ?? 0) > 0 &&
+      stmtLoc.start.line >= loc.start.line &&
+      stmtLoc.end.line <= loc.end.line
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+export function mergeIstanbulPair(existing, incoming) {
+  if (!existing) {
+    return incoming
+  }
+  mergeSimpleMap(existing.statementMap, existing.s, incoming.statementMap, incoming.s, (loc) => loc)
+  mergeSimpleMap(existing.fnMap, existing.f, incoming.fnMap, incoming.f, (entry) => entry.loc)
+  for (const [id, branch] of Object.entries(existing.branchMap)) {
+    if (
+      (existing.b[id]?.[0] ?? 0) === 0 &&
+      rangeHasCoveredStatement(branch.loc, existing.statementMap, existing.s)
+    ) {
+      existing.b[id] = [1]
+    }
+  }
+  return existing
+}
+
+async function convertBucket(v8ToIstanbul, v8Coverage, bucket) {
+  const merged = v8Coverage.mergeProcessCovs(bucket.scripts.map((script) => ({ result: [script] })))
+  const script = merged.result[0]
+  if (!script) {
+    return null
+  }
+  const converter = bucket.meta
+    ? v8ToIstanbul(bucket.absPath, bucket.meta.startOffset, {
+        source: bucket.meta.code.slice(bucket.meta.startOffset),
+        originalSource: readFileSync(bucket.absPath, 'utf8'),
+        sourceMap: parseSourceMapFromCode(bucket.meta.code)
+      })
+    : v8ToIstanbul(bucket.absPath, 0)
+  await converter.load()
+  converter.applyCoverage(script.functions)
+  return converter.toIstanbul()[bucket.absPath] ?? null
+}
+
 async function convertCoverageForTargets(repoRoot, v8Dir, metaDir, targetFiles, tools) {
   const { v8ToIstanbul, v8Coverage } = loadCoverageConverters(tools)
-  const mergedScripts = readMergedV8Coverage(v8Dir, v8Coverage)
-  if (mergedScripts.length === 0) {
-    throw new Error('Coverage run executed tests but produced no V8 coverage data.')
-  }
-
-  const vmMeta = readVmMetadata(metaDir)
   const targetAbsMap = new Map(
     targetFiles.map((relPath) => [path.resolve(repoRoot, relPath), toPosix(relPath)])
   )
-  const coverageByFile = new Map()
-
-  for (const script of mergedScripts) {
-    const absPath = scriptPathFromUrl(script.url)
-    if (!absPath || !targetAbsMap.has(absPath)) {
-      continue
-    }
-    const relPath = targetAbsMap.get(absPath)
-    const meta = vmMeta[absPath]
-    let converter
-    if (meta) {
-      const sourceMap = parseSourceMapFromCode(meta.code)
-      const innerCode = meta.code.slice(meta.startOffset)
-      converter = v8ToIstanbul(absPath, meta.startOffset, {
-        source: innerCode,
-        originalSource: readFileSync(absPath, 'utf8'),
-        sourceMap
-      })
-    } else {
-      converter = v8ToIstanbul(absPath, 0)
-    }
-    await converter.load()
-    converter.applyCoverage(script.functions)
-    const istanbul = converter.toIstanbul()[absPath]
-    if (istanbul) {
-      coverageByFile.set(relPath, istanbul)
-    }
+  const { totalFiles, buckets } = collectScriptBuckets(v8Dir, metaDir, targetAbsMap)
+  if (totalFiles === 0) {
+    throw new Error('Coverage run executed tests but produced no V8 coverage data.')
   }
 
+  const coverageByFile = new Map()
+  for (const bucket of buckets.values()) {
+    const istanbul = await convertBucket(v8ToIstanbul, v8Coverage, bucket)
+    if (istanbul) {
+      const relPath = targetAbsMap.get(bucket.absPath)
+      coverageByFile.set(relPath, mergeIstanbulPair(coverageByFile.get(relPath), istanbul))
+    }
+  }
   return coverageByFile
+}
+
+function executeRunnerGroup(repoRoot, group, env, allowTestFailure) {
+  const spec = buildRunnerSpec(repoRoot, group.area, group.packageDir, group.files)
+  const run = spawnSync(process.execPath, spec.args, {
+    cwd: spec.cwd,
+    env,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true
+  })
+  if (run.error) {
+    throw new Error(`Coverage test run failed to start: ${run.error.message}`)
+  }
+  const failed = Boolean(run.signal) || run.status !== 0
+  if (!allowTestFailure && failed) {
+    const tail = `${run.stderr || ''}\n${run.stdout || ''}`.trim().split('\n').slice(-30).join('\n')
+    throw new Error(`Coverage test run exited with ${run.status ?? run.signal}:\n${tail}`)
+  }
 }
 
 export async function collectCoverageForFiles(params) {
@@ -202,25 +290,7 @@ export async function collectCoverageForFiles(params) {
     }
 
     for (const group of groups) {
-      const spec = buildRunnerSpec(repoRoot, group.area, group.packageDir, group.files)
-      const run = spawnSync(process.execPath, spec.args, {
-        cwd: spec.cwd,
-        env,
-        encoding: 'utf8',
-        maxBuffer: 64 * 1024 * 1024,
-        windowsHide: true
-      })
-      if (run.error) {
-        throw new Error(`Coverage test run failed to start: ${run.error.message}`)
-      }
-      if (!allowTestFailure && (run.signal || run.status !== 0)) {
-        const tail = `${run.stderr || ''}\n${run.stdout || ''}`
-          .trim()
-          .split('\n')
-          .slice(-30)
-          .join('\n')
-        throw new Error(`Coverage test run exited with ${run.status ?? run.signal}:\n${tail}`)
-      }
+      executeRunnerGroup(repoRoot, group, env, allowTestFailure)
     }
 
     return await convertCoverageForTargets(repoRoot, v8Dir, metaDir, targetFiles, tools)

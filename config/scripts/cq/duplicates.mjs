@@ -63,6 +63,23 @@ export function jscpdArguments(configPath, outputDir) {
   ]
 }
 
+function formatJscpdExitError(result) {
+  if (result.signal) {
+    return `jscpd terminated by signal ${result.signal}`
+  }
+  const detail = [result.stderr, result.stdout].filter(Boolean).join('').trim()
+  return [`jscpd exited with status ${result.status}`, detail].filter(Boolean).join(': ')
+}
+
+function assertJscpdSucceeded(result) {
+  if (result.error) {
+    throw new Error(`jscpd failed to start: ${result.error.message}`)
+  }
+  if (result.signal || result.status !== 0) {
+    throw new Error(formatJscpdExitError(result))
+  }
+}
+
 export function runDuplicateScan(scanDir, tools, tempDir) {
   const outputDir = path.join(tempDir, 'jscpd-report')
   const configPath = path.join(tempDir, 'jscpd-explicit.json')
@@ -77,16 +94,7 @@ export function runDuplicateScan(scanDir, tools, tempDir) {
     maxBuffer: 32 * 1024 * 1024,
     windowsHide: true
   })
-  if (result.error) {
-    throw new Error(`jscpd failed to start: ${result.error.message}`)
-  }
-  if (result.signal) {
-    throw new Error(`jscpd terminated by signal ${result.signal}`)
-  }
-  if (result.status !== 0) {
-    const detail = `${result.stderr || ''}${result.stdout || ''}`.trim()
-    throw new Error(`jscpd exited with status ${result.status}${detail ? `: ${detail}` : ''}`)
-  }
+  assertJscpdSucceeded(result)
 
   const reportPath = path.join(outputDir, REPORT_FILENAME)
   if (!existsSync(reportPath)) {

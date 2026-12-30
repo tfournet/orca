@@ -70,25 +70,31 @@ function loadWorkspacePackageMap(repoRoot) {
   return map
 }
 
-export function resolveImportTarget(importer, specifier, fileSet, workspacePackages) {
-  let base = null
-  const alias = IMPORT_ALIASES.find(([prefix]) => specifier.startsWith(prefix))
-  if (alias) {
-    base = alias[1] + specifier.slice(alias[0].length)
-  } else if (specifier.startsWith('.')) {
-    base = path.posix.join(path.posix.dirname(importer), specifier)
-  } else {
-    for (const [pkgName, pkgDir] of workspacePackages) {
-      if (specifier === pkgName) {
-        base = `${pkgDir}/src/index`
-        break
-      }
-      if (specifier.startsWith(`${pkgName}/`)) {
-        base = `${pkgDir}/src/${specifier.slice(pkgName.length + 1)}`
-        break
-      }
+function resolveWorkspaceBase(specifier, workspacePackages) {
+  for (const [pkgName, pkgDir] of workspacePackages) {
+    if (specifier === pkgName) {
+      return `${pkgDir}/src/index`
+    }
+    if (specifier.startsWith(`${pkgName}/`)) {
+      return `${pkgDir}/src/${specifier.slice(pkgName.length + 1)}`
     }
   }
+  return null
+}
+
+function resolveImportBase(importer, specifier, workspacePackages) {
+  const alias = IMPORT_ALIASES.find(([prefix]) => specifier.startsWith(prefix))
+  if (alias) {
+    return alias[1] + specifier.slice(alias[0].length)
+  }
+  if (specifier.startsWith('.')) {
+    return path.posix.join(path.posix.dirname(importer), specifier)
+  }
+  return resolveWorkspaceBase(specifier, workspacePackages)
+}
+
+export function resolveImportTarget(importer, specifier, fileSet, workspacePackages) {
+  const base = resolveImportBase(importer, specifier, workspacePackages)
   if (!base) {
     return null
   }
@@ -149,6 +155,31 @@ function grepTestsForTargets(repoRoot, targetFiles) {
   return (grep.stdout || '').split('\0').filter(Boolean)
 }
 
+function testMatchesTargets(
+  repoRoot,
+  testFile,
+  targetSet,
+  changedProductionFiles,
+  fileSet,
+  workspacePackages
+) {
+  const absPath = path.join(repoRoot, testFile)
+  if (!existsSync(absPath)) {
+    return false
+  }
+  const text = readFileSync(absPath, 'utf8')
+  const importsTarget = extractImportSpecifiers(text).some((spec) => {
+    const resolved = resolveImportTarget(testFile, spec, fileSet, workspacePackages)
+    return resolved !== null && targetSet.has(resolved)
+  })
+  if (importsTarget) {
+    return true
+  }
+  return changedProductionFiles.some(
+    (prod) => prod.startsWith('config/scripts/') && text.includes(prod)
+  )
+}
+
 export function selectCandidateTests(repoRoot, changedProductionFiles, changedTestFiles = []) {
   const selected = new Set(changedTestFiles.filter((file) => TEST_FILE_PATTERN.test(file)))
   if (changedProductionFiles.length === 0) {
@@ -159,39 +190,30 @@ export function selectCandidateTests(repoRoot, changedProductionFiles, changedTe
   const fileSet = new Set(allFiles)
   const targetSet = new Set(changedProductionFiles)
   const workspacePackages = loadWorkspacePackageMap(repoRoot)
-
   const targetByDirAndBase = new Set(
     changedProductionFiles.map((file) => `${path.posix.dirname(file)}::${sourceBaseName(file)}`)
   )
   const testFiles = allFiles.filter((file) => TEST_FILE_PATTERN.test(file))
 
   for (const testFile of testFiles) {
-    const key = `${path.posix.dirname(testFile)}::${testBaseName(testFile)}`
-    if (targetByDirAndBase.has(key)) {
+    if (targetByDirAndBase.has(`${path.posix.dirname(testFile)}::${testBaseName(testFile)}`)) {
       selected.add(testFile)
     }
   }
 
-  const grepHits = grepTestsForTargets(repoRoot, changedProductionFiles)
-  const candidatesToInspect = grepHits === null ? testFiles : grepHits
-
-  for (const testFile of candidatesToInspect) {
-    if (selected.has(testFile)) {
-      continue
-    }
-    const absPath = path.join(repoRoot, testFile)
-    if (!existsSync(absPath)) {
-      continue
-    }
-    const text = readFileSync(absPath, 'utf8')
-    const importsTarget = extractImportSpecifiers(text).some((spec) => {
-      const resolved = resolveImportTarget(testFile, spec, fileSet, workspacePackages)
-      return resolved !== null && targetSet.has(resolved)
-    })
-    const namesScript = changedProductionFiles.some(
-      (prod) => prod.startsWith('config/scripts/') && text.includes(prod)
-    )
-    if (importsTarget || namesScript) {
+  const candidates = grepTestsForTargets(repoRoot, changedProductionFiles) ?? testFiles
+  for (const testFile of candidates) {
+    if (
+      !selected.has(testFile) &&
+      testMatchesTargets(
+        repoRoot,
+        testFile,
+        targetSet,
+        changedProductionFiles,
+        fileSet,
+        workspacePackages
+      )
+    ) {
       selected.add(testFile)
     }
   }

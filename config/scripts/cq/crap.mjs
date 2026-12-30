@@ -186,24 +186,69 @@ function buildLegitRanges(coverage) {
   return [...fnRanges, ...brRanges].filter((range) => !synthetic.has(locKey(range.loc)))
 }
 
+function spanCoversLine(loc, line, lineLength) {
+  const startsBefore = loc.start.line < line || (loc.start.line === line && loc.start.column === 0)
+  const endsAfter = loc.end.line > line || (loc.end.line === line && loc.end.column >= lineLength)
+  return startsBefore && endsAfter
+}
+
 function linesFullySpannedBy(ranges, lines) {
   const spanned = new Set()
   for (const range of ranges) {
     const last = Math.max(range.loc.start.line, range.loc.end.line)
     for (let line = range.loc.start.line; line <= last; line += 1) {
-      const startsBefore =
-        range.loc.start.line < line ||
-        (range.loc.start.line === line && range.loc.start.column === 0)
-      const lineLen = (lines[line - 1] ?? '').length
-      const endsAfter =
-        range.loc.end.line > line ||
-        (range.loc.end.line === line && range.loc.end.column >= lineLen)
-      if (startsBefore && endsAfter) {
+      if (spanCoversLine(range.loc, line, (lines[line - 1] ?? '').length)) {
         spanned.add(line)
       }
     }
   }
   return spanned
+}
+
+function tallyStatementCoverage(tracked, fileCoverage, nonCode, uncalledLines) {
+  for (const [id, location] of Object.entries(fileCoverage.statementMap)) {
+    const line = location.start.line
+    const owner = ownerIndex(tracked, location.start)
+    if (owner === -1 || tracked[owner].start.line === line || nonCode.has(line)) {
+      continue
+    }
+    tracked[owner].lines += 1
+    if ((fileCoverage.s[id] ?? 0) > 0 && !uncalledLines.has(line)) {
+      tracked[owner].coveredLines += 1
+    }
+  }
+}
+
+function applyCoverageToFunctions(ts, sourceFile, tracked, fileCoverage) {
+  const ranges = buildLegitRanges(fileCoverage)
+  const uncalledLines = linesFullySpannedBy(
+    ranges.filter((range) => range.count === 0),
+    sourceFile.text.split('\n')
+  )
+  tallyStatementCoverage(tracked, fileCoverage, nonCodeLines(ts, sourceFile), uncalledLines)
+  for (const range of ranges) {
+    const owner = ownerIndex(tracked, range.loc.start)
+    if (owner !== -1) {
+      tracked[owner].called = tracked[owner].called || range.count > 0
+    }
+  }
+}
+
+function finalizeFunctionScore(fn) {
+  const coverage = fn.called === false ? 0 : fn.lines === 0 ? 1 : fn.coveredLines / fn.lines
+  return {
+    file: fn.file,
+    name: fn.name,
+    line: fn.line,
+    endLine: fn.endLine,
+    complexity: fn.complexity,
+    lines: fn.lines,
+    coveredLines: fn.coveredLines,
+    coverage,
+    crap: crapScore(fn.complexity, coverage),
+    hash: fn.hash,
+    occurrence: fn.occurrence
+  }
 }
 
 export function scoreFileFunctions(ts, filePath, text, fileCoverage) {
@@ -216,47 +261,14 @@ export function scoreFileFunctions(ts, filePath, text, fileCoverage) {
       fn.called = false
     }
   } else {
-    const ranges = buildLegitRanges(fileCoverage)
-    const uncalledLines = linesFullySpannedBy(
-      ranges.filter((range) => range.count === 0),
-      sourceFile.text.split('\n')
-    )
-    const nonCode = nonCodeLines(ts, sourceFile)
-    for (const [id, location] of Object.entries(fileCoverage.statementMap)) {
-      const line = location.start.line
-      const owner = ownerIndex(tracked, location.start)
-      if (owner === -1 || tracked[owner].start.line === line || nonCode.has(line)) {
-        continue
-      }
-      tracked[owner].lines += 1
-      if ((fileCoverage.s[id] ?? 0) > 0 && !uncalledLines.has(line)) {
-        tracked[owner].coveredLines += 1
-      }
-    }
-    for (const range of ranges) {
-      const owner = ownerIndex(tracked, range.loc.start)
-      if (owner !== -1) {
-        tracked[owner].called = tracked[owner].called || range.count > 0
-      }
-    }
+    applyCoverageToFunctions(ts, sourceFile, tracked, fileCoverage)
   }
 
-  return tracked.map((fn) => {
-    const coverage = fn.called === false ? 0 : fn.lines === 0 ? 1 : fn.coveredLines / fn.lines
-    return {
-      file: fn.file,
-      name: fn.name,
-      line: fn.line,
-      endLine: fn.endLine,
-      complexity: fn.complexity,
-      lines: fn.lines,
-      coveredLines: fn.coveredLines,
-      coverage,
-      crap: crapScore(fn.complexity, coverage),
-      hash: fn.hash,
-      occurrence: fn.occurrence
-    }
-  })
+  return tracked.map(finalizeFunctionScore)
+}
+
+function entrySortKey(entry) {
+  return `${entry.file}\0${entry.name}\0${entry.hash}\0${String(entry.occurrence ?? 0).padStart(6, '0')}`
 }
 
 export function collectHighComplexityEntries(ts, baseDir, relativePaths) {
@@ -277,13 +289,7 @@ export function collectHighComplexityEntries(ts, baseDir, relativePaths) {
       }
     }
   }
-  return entries.sort(
-    (left, right) =>
-      left.file.localeCompare(right.file) ||
-      left.name.localeCompare(right.name) ||
-      left.hash.localeCompare(right.hash) ||
-      (left.occurrence ?? 0) - (right.occurrence ?? 0)
-  )
+  return entries.sort((left, right) => entrySortKey(left).localeCompare(entrySortKey(right)))
 }
 
 export function parseDiffChangedLines(unifiedZeroDiff) {
@@ -318,39 +324,34 @@ export function findAffectedFunctions(functions, diffInfo) {
   })
 }
 
-export function pairFunctionsOneToOne(baseFns, headFns) {
-  const paired = new Map()
-  const usedBase = new Set()
-
-  const claim = (headFn, matcher) => {
-    const match = baseFns.find((candidate) => !usedBase.has(candidate) && matcher(candidate))
+function pairPass(headFns, baseFns, paired, usedBase, predicate) {
+  for (const headFn of headFns) {
+    if (paired.has(headFn)) {
+      continue
+    }
+    const match = baseFns.find((baseFn) => !usedBase.has(baseFn) && predicate(headFn, baseFn))
     if (match) {
       usedBase.add(match)
       paired.set(headFn, match)
     }
   }
+}
 
-  for (const headFn of headFns) {
-    claim(headFn, (baseFn) => baseFn.name === headFn.name && baseFn.hash === headFn.hash)
-  }
-  for (const headFn of headFns) {
-    if (!paired.has(headFn)) {
-      claim(headFn, (baseFn) => baseFn.hash === headFn.hash)
-    }
-  }
-  for (const headFn of headFns) {
-    if (!paired.has(headFn)) {
-      claim(
-        headFn,
-        (baseFn) => baseFn.name === headFn.name && baseFn.occurrence === headFn.occurrence
-      )
-    }
-  }
-  for (const headFn of headFns) {
-    if (!paired.has(headFn)) {
-      claim(headFn, (baseFn) => baseFn.name === headFn.name)
-    }
-  }
+export function pairFunctionsOneToOne(baseFns, headFns) {
+  const paired = new Map()
+  const usedBase = new Set()
+
+  pairPass(headFns, baseFns, paired, usedBase, (h, b) => b.name === h.name && b.hash === h.hash)
+  pairPass(headFns, baseFns, paired, usedBase, (h, b) => b.hash === h.hash)
+  pairPass(
+    headFns,
+    baseFns,
+    paired,
+    usedBase,
+    (h, b) => b.name === h.name && b.occurrence === h.occurrence
+  )
+  pairPass(headFns, baseFns, paired, usedBase, (h, b) => b.name === h.name)
+
   for (const headFn of headFns) {
     if (!paired.has(headFn)) {
       paired.set(headFn, null)

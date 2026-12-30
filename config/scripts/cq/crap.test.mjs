@@ -1,9 +1,7 @@
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { collectCoverageForFiles } from './coverage-runner.mjs'
+import { collectCoverageForFiles, mergeIstanbulPair } from './coverage-runner.mjs'
 import {
   crapScore,
   extractFunctions,
@@ -12,33 +10,17 @@ import {
   parseDiffChangedLines,
   scoreFileFunctions
 } from './crap.mjs'
-import { cleanGitEnv } from './git-commands.mjs'
-import { selectCandidateTests } from './test-selection.mjs'
+import {
+  classifyTestRunner,
+  resolveCloudPackageDir,
+  selectCandidateTests
+} from './test-selection.mjs'
+import { createTempTracker, gitText, OUTER_REPO, OUTER_TOOLS } from './test-repo-harness.mjs'
 import { loadPinnedTypeScript, resolveTools } from './tools-runtime.mjs'
 
-const OUTER_REPO = path.resolve(import.meta.dirname, '../../..')
-const OUTER_TOOLS = path.join(OUTER_REPO, '.git', 'cq-tools')
-const tempDirs = []
+const temps = createTempTracker()
 
-function makeTempDir(prefix) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
-  tempDirs.push(dir)
-  return dir
-}
-
-function git(cwd, args) {
-  return execFileSync('git', args, {
-    cwd,
-    env: cleanGitEnv(process.env),
-    encoding: 'utf8'
-  }).trim()
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop(), { recursive: true, force: true })
-  }
-})
+afterEach(() => temps.cleanup())
 
 describe('CRAP scoring and function pairing', () => {
   it('computes cyclomatic complexity, CRAP formula, and pure rename pairing', () => {
@@ -82,6 +64,30 @@ describe('CRAP scoring and function pairing', () => {
     const diffInfo = parseDiffChangedLines('@@ -6,2 +5,0 @@\n-  const dead = 1\n-  void dead\n')
     const affected = findAffectedFunctions(fns, diffInfo)
     expect(affected.map((fn) => fn.name)).toEqual(['trimmed'])
+
+    const loc1 = { start: { line: 2, column: 0 }, end: { line: 2, column: 10 } }
+    const loc2 = { start: { line: 5, column: 0 }, end: { line: 5, column: 10 } }
+    const merged = mergeIstanbulPair(
+      {
+        statementMap: { 0: loc1 },
+        s: { 0: 0 },
+        fnMap: { 0: { name: 'a', loc: loc1 } },
+        f: { 0: 0 },
+        branchMap: { 0: { loc: loc1 } },
+        b: { 0: [0] }
+      },
+      {
+        statementMap: { 0: loc1, 1: loc2 },
+        s: { 0: 2, 1: 1 },
+        fnMap: { 0: { name: 'a', loc: loc1 } },
+        f: { 0: 1 },
+        branchMap: {},
+        b: {}
+      }
+    )
+    expect(merged.s[0]).toBe(2)
+    expect(merged.s[1]).toBe(1)
+    expect(merged.b[0]).toEqual([1])
   })
 })
 
@@ -102,7 +108,6 @@ describe('coverage collection through real runners', () => {
     const fileCov = covMap.get(targetFile)
     expect(fileCov).toBeDefined()
 
-    const { readFileSync } = await import('node:fs')
     const text = readFileSync(path.join(OUTER_REPO, targetFile), 'utf8')
     const scores = scoreFileFunctions(ts, targetFile, text, fileCov)
     const highCrap = scores.filter((s) => s.crap >= 10).map((s) => s.name)
@@ -113,8 +118,8 @@ describe('coverage collection through real runners', () => {
   })
 
   it('collects coverage in a standalone fixture repository using node --test', async () => {
-    const repo = makeTempDir('cq-cov-fixture-')
-    git(repo, ['init', '-b', 'main'])
+    const repo = temps.makeDir('cq-cov-fixture-')
+    gitText(repo, ['init', '-b', 'main'])
     symlinkSync(OUTER_TOOLS, path.join(repo, '.git', 'cq-tools'))
     mkdirSync(path.join(repo, 'src'), { recursive: true })
     writeFileSync(
@@ -155,7 +160,6 @@ describe('coverage collection through real runners', () => {
     })
     const fileCov = covMap.get('src/score.mjs')
     expect(fileCov).toBeDefined()
-    const { readFileSync } = await import('node:fs')
     const scores = scoreFileFunctions(
       ts,
       'src/score.mjs',
@@ -165,5 +169,29 @@ describe('coverage collection through real runners', () => {
     expect(scores[0].complexity).toBe(4)
     expect(scores[0].coverage).toBe(1)
     expect(scores[0].crap).toBe(4)
+
+    expect(classifyTestRunner(OUTER_REPO, 'mobile/src/a.test.ts').area).toBe('mobile')
+    expect(classifyTestRunner(OUTER_REPO, 'cloud/apps/relay/src/a.test.ts')).toEqual({
+      area: 'cloud',
+      packageDir: 'cloud/apps/relay'
+    })
+    expect(classifyTestRunner(OUTER_REPO, 'config/scripts/cq/crap.test.mjs').area).toBe('guardrail')
+    expect(resolveCloudPackageDir(repo, 'cloud/unknown/a.test.ts')).toBe('cloud')
+    await expect(
+      collectCoverageForFiles({
+        repoRoot: repo,
+        tools,
+        testFiles: ['mobile/src/a.test.ts'],
+        targetFiles: ['mobile/src/a.ts']
+      })
+    ).rejects.toThrow(/pnpm --dir mobile install/)
+    await expect(
+      collectCoverageForFiles({
+        repoRoot: repo,
+        tools,
+        testFiles: ['cloud/apps/relay/src/a.test.ts'],
+        targetFiles: ['cloud/apps/relay/src/a.ts']
+      })
+    ).rejects.toThrow(/pnpm --dir cloud install/)
   })
 })

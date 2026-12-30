@@ -121,34 +121,44 @@ function removeExcludeEntry(repoRoot) {
   }
 }
 
+function copyManifestFile(sourceDir, targetDir, fileName) {
+  const src = path.join(sourceDir, fileName)
+  if (!existsSync(src)) {
+    throw new Error(`Missing tools manifest file: ${src}`)
+  }
+  copyFileSync(src, path.join(targetDir, fileName))
+}
+
+function copyToolsManifest(sourceDir, targetDir) {
+  mkdirSync(targetDir, { recursive: true })
+  for (const fileName of ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) {
+    copyManifestFile(sourceDir, targetDir, fileName)
+  }
+}
+
+function formatPnpmFailure(res) {
+  if (res.error) {
+    return res.error.message
+  }
+  return [res.stdout, res.stderr].filter(Boolean).join('').trim()
+}
+
 function installIsolatedTools(repoRoot) {
   if (areToolsReady(repoRoot)) {
     return
   }
   const targetDir = toolsInstallDir(repoRoot)
-  const sourceDir = path.join(repoRoot, TOOLS_MANIFEST_DIR)
-  mkdirSync(targetDir, { recursive: true })
-  for (const fileName of ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) {
-    const src = path.join(sourceDir, fileName)
-    if (!existsSync(src)) {
-      throw new Error(`Missing tools manifest file: ${src}`)
-    }
-    copyFileSync(src, path.join(targetDir, fileName))
-  }
+  copyToolsManifest(path.join(repoRoot, TOOLS_MANIFEST_DIR), targetDir)
   const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
-  const env = {
-    ...process.env,
-    COREPACK_HOME: process.env.COREPACK_HOME || path.join(os.homedir(), '.cache', 'corepack')
-  }
+  const corepackHome = process.env.COREPACK_HOME || path.join(os.homedir(), '.cache', 'corepack')
   const res = spawnSync(pnpmCmd, ['install', '--frozen-lockfile', '--ignore-scripts'], {
     cwd: targetDir,
-    env,
+    env: { ...process.env, COREPACK_HOME: corepackHome },
     encoding: 'utf8',
     windowsHide: true
   })
   if (res.error || res.status !== 0) {
-    const detail = res.error?.message ?? `${res.stdout || ''}${res.stderr || ''}`.trim()
-    throw new Error(`Failed to install isolated tools in ${targetDir}: ${detail}`)
+    throw new Error(`Failed to install isolated tools in ${targetDir}: ${formatPnpmFailure(res)}`)
   }
   resolveTools(repoRoot)
 }
@@ -178,6 +188,20 @@ function installHooks(repoRoot) {
   console.log('cq install-hooks: hooks and isolated tools are installed.')
 }
 
+function verifyHuskyCheck(repoRoot, hooksPathValue) {
+  if (process.env.HUSKY === '0') {
+    throw new Error(
+      'HUSKY=0 is set in the environment; Husky hooks are disabled and guardrails will not run.'
+    )
+  }
+  const shimPath = path.join(repoRoot, HUSKY_SHIM_ENTRY)
+  if (!isOwnedShim(shimPath)) {
+    throw new Error(
+      `Husky is active (${hooksPathValue}) but guardrail-owned ${HUSKY_SHIM_ENTRY} is missing.`
+    )
+  }
+}
+
 function checkHooks(repoRoot) {
   const effective = readEffectiveHooksPath(repoRoot)
   const prePushHook = path.join(repoRoot, HOOKS_DIR, 'pre-push')
@@ -186,17 +210,7 @@ function checkHooks(repoRoot) {
   }
 
   if (effective.value && isHuskyPath(effective.value)) {
-    if (process.env.HUSKY === '0') {
-      throw new Error(
-        'HUSKY=0 is set in the environment; Husky hooks are disabled and guardrails will not run.'
-      )
-    }
-    const shimPath = path.join(repoRoot, HUSKY_SHIM_ENTRY)
-    if (!isOwnedShim(shimPath)) {
-      throw new Error(
-        `Husky is active (${effective.value}) but guardrail-owned ${HUSKY_SHIM_ENTRY} is missing.`
-      )
-    }
+    verifyHuskyCheck(repoRoot, effective.value)
   } else if (effective.value !== HOOKS_DIR) {
     throw new Error(
       `Effective core.hooksPath (${effective.value ?? 'unset'}) will not run ${HOOKS_DIR}/pre-push.`

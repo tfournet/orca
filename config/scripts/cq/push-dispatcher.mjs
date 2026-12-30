@@ -88,13 +88,10 @@ function changedGuardrailFiles(repoRoot, baseSha, headSha) {
 
 function guardrailTestFilesInRepo(repoRoot) {
   const listed = runGit(repoRoot, ['ls-files', '-z', '--', `${GUARDRAIL_DIR}/*.test.mjs`])
-  if (listed.error || listed.status !== 0) {
-    return []
-  }
-  return listed.stdout.split('\0').filter(Boolean)
+  return listed.status === 0 ? listed.stdout.split('\0').filter(Boolean) : []
 }
 
-function defaultRunGuardrailTests(repoRoot, testFiles) {
+function resolveGuardrailRunnerPaths(repoRoot) {
   const vitestBin = path.join(repoRoot, 'node_modules', 'vitest', 'vitest.mjs')
   const configPath = path.join(repoRoot, 'config', 'vitest.config.ts')
   if (!existsSync(vitestBin) || !existsSync(configPath)) {
@@ -102,6 +99,11 @@ function defaultRunGuardrailTests(repoRoot, testFiles) {
       'Guardrail files changed, but root Vitest runner is missing. Run pnpm install first.'
     )
   }
+  return { vitestBin, configPath }
+}
+
+function defaultRunGuardrailTests(repoRoot, testFiles) {
+  const { vitestBin, configPath } = resolveGuardrailRunnerPaths(repoRoot)
   const result = spawnSync(
     process.execPath,
     [vitestBin, 'run', '--config', configPath, '--maxWorkers=2', ...testFiles],
@@ -112,7 +114,7 @@ function defaultRunGuardrailTests(repoRoot, testFiles) {
       windowsHide: true
     }
   )
-  if (result.error || result.signal || result.status !== 0) {
+  if (result.status !== 0) {
     throw new Error(`Guardrail tests failed with status ${result.status ?? result.signal}`)
   }
 }
@@ -127,6 +129,49 @@ async function loadDefaultRatchetRunner(repoRoot) {
     throw new Error(`Ratchet module at ${ratchetPath} does not export runPushRatchet`)
   }
   return mod.runPushRatchet
+}
+
+async function maybeRunGuardrailTests(repoRoot, baseSha, headSha, context, customRunner) {
+  const touchedGuardrails = changedGuardrailFiles(repoRoot, baseSha, headSha)
+  if (touchedGuardrails.length === 0) {
+    return
+  }
+  const testFiles = guardrailTestFilesInRepo(repoRoot)
+  if (testFiles.length === 0) {
+    return
+  }
+  const runTests = customRunner ?? defaultRunGuardrailTests
+  await runTests(repoRoot, testFiles, context)
+}
+
+async function runLockedChecks(repoRoot, parsed, params) {
+  const { headSha } = validatePushedRefs(repoRoot, parsed, params.remoteName, params.remoteUrl)
+  const { baseSha, forkMainTip, baseSource } = resolveForkBase(repoRoot, headSha, parsed.pushedRefs)
+  const tools = resolveTools(repoRoot)
+  const runRatchet = params.runRatchet ?? (await loadDefaultRatchetRunner(repoRoot))
+  const context = Object.freeze({
+    repoRoot,
+    headSha,
+    baseSha,
+    forkMainTip,
+    baseSource,
+    tools,
+    parsedRefs: parsed
+  })
+
+  const ratchetResult = await runRatchet(context)
+  if (ratchetResult && ratchetResult.exitCode !== 0) {
+    return 1
+  }
+  await maybeRunGuardrailTests(repoRoot, baseSha, headSha, context, params.runGuardrailTests)
+
+  if (typeof params.runExtraCheck === 'function') {
+    const extraResult = await params.runExtraCheck(context)
+    if (extraResult && extraResult.exitCode !== 0) {
+      return 1
+    }
+  }
+  return 0
 }
 
 export async function dispatchPrePush(params) {
@@ -157,47 +202,15 @@ export async function dispatchPrePush(params) {
 
   const lock = acquireWorktreeLock(repoRoot)
   try {
-    const { headSha } = validatePushedRefs(repoRoot, parsed, params.remoteName, params.remoteUrl)
-    const { baseSha, forkMainTip, baseSource } = resolveForkBase(
-      repoRoot,
-      headSha,
-      parsed.pushedRefs
-    )
-    const tools = resolveTools(repoRoot)
-    const runRatchet = params.runRatchet ?? (await loadDefaultRatchetRunner(repoRoot))
-    const context = Object.freeze({
-      repoRoot,
-      headSha,
-      baseSha,
-      forkMainTip,
-      baseSource,
-      tools,
-      parsedRefs: parsed
-    })
-
-    const ratchetResult = await runRatchet(context)
-    if (ratchetResult && ratchetResult.exitCode !== 0) {
-      return { exitCode: 1, parsed, skipped: false }
-    }
-
-    const touchedGuardrails = changedGuardrailFiles(repoRoot, baseSha, headSha)
-    const testFiles = touchedGuardrails.length > 0 ? guardrailTestFilesInRepo(repoRoot) : []
-    if (testFiles.length > 0) {
-      const runTests = params.runGuardrailTests ?? defaultRunGuardrailTests
-      await runTests(repoRoot, testFiles, context)
-    }
-
-    if (typeof params.runExtraCheck === 'function') {
-      const extraResult = await params.runExtraCheck(context)
-      if (extraResult && extraResult.exitCode !== 0) {
-        return { exitCode: 1, parsed, skipped: false }
-      }
-    }
-
-    return { exitCode: 0, parsed, skipped: false }
+    const exitCode = await runLockedChecks(repoRoot, parsed, params)
+    return { exitCode, parsed, skipped: false }
   } finally {
     lock.release()
   }
+}
+
+function formatErrorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
 }
 
 async function runCli() {
@@ -210,7 +223,7 @@ async function runCli() {
     })
     process.exitCode = result.exitCode
   } catch (error) {
-    console.error(`cq pre-push: ${error instanceof Error ? error.message : String(error)}`)
+    console.error(`cq pre-push: ${formatErrorMessage(error)}`)
     process.exitCode = 1
   }
 }

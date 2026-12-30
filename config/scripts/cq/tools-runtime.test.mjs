@@ -1,32 +1,20 @@
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanGitEnv, isUpstreamUrl, sanitizeUrl } from './git-commands.mjs'
 import { TOOL_VERSIONS } from './settings.mjs'
+import { createTempTracker, gitText, OUTER_TOOLS } from './test-repo-harness.mjs'
 import { resolveTools } from './tools-runtime.mjs'
 
-const tempDirs = []
-
-function makeTempDir(prefix) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
-  tempDirs.push(dir)
-  return dir
-}
+const temps = createTempTracker()
 
 function initTempRepo() {
-  const dir = makeTempDir('cq-tools-repo-')
-  const env = cleanGitEnv(process.env)
-  execFileSync('git', ['init', '-b', 'main'], { cwd: dir, env, stdio: 'ignore' })
+  const dir = temps.makeDir('cq-tools-repo-')
+  gitText(dir, ['init', '-b', 'main'])
   return dir
 }
 
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop(), { recursive: true, force: true })
-  }
-})
+afterEach(() => temps.cleanup())
 
 describe('git URL classification and environment hygiene', () => {
   it('identifies upstream repository URLs across schemes without leaking credentials', () => {
@@ -84,8 +72,7 @@ describe('isolated tools resolution', () => {
 
   it('resolves pinned tools when installed in the git common directory', () => {
     const repo = initTempRepo()
-    const outerTools = path.resolve(import.meta.dirname, '../../../.git/cq-tools')
-    symlinkSync(outerTools, path.join(repo, '.git', 'cq-tools'))
+    symlinkSync(OUTER_TOOLS, path.join(repo, '.git', 'cq-tools'))
     const resolved = resolveTools(repo)
     expect(resolved.versions).toEqual(TOOL_VERSIONS)
     expect(resolved.jscpdBin).toContain('run-jscpd.js')

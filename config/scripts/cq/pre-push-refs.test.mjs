@@ -1,56 +1,34 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
+import { rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanGitEnv } from './git-commands.mjs'
 import {
   parsePrePushStdin,
   resolveForkBase,
   validatePushedRefs,
   validateWorkingTreeClean
 } from './pre-push-refs.mjs'
+import { createTempTracker, gitText, initTestRepo } from './test-repo-harness.mjs'
 import { acquireWorktreeLock } from './worktree-lock.mjs'
 
-const tempDirs = []
+const temps = createTempTracker()
 const ZERO_SHA = '0'.repeat(40)
 
-function makeTempDir(prefix) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
-  tempDirs.push(dir)
-  return dir
-}
-
-function git(cwd, args) {
-  return execFileSync('git', args, {
-    cwd,
-    env: cleanGitEnv(process.env),
-    encoding: 'utf8'
-  }).trim()
-}
-
 function createRepoWithTwoCommits() {
-  const dir = makeTempDir('cq-refs-repo-')
-  git(dir, ['init', '-b', 'main'])
-  git(dir, ['config', 'user.name', 'Test User'])
-  git(dir, ['config', 'user.email', 'test@example.invalid'])
+  const dir = temps.makeDir('cq-refs-repo-')
+  initTestRepo(dir)
   writeFileSync(path.join(dir, 'a.txt'), 'one\n')
-  git(dir, ['add', '.'])
-  git(dir, ['commit', '-m', 'initial'])
-  const baseSha = git(dir, ['rev-parse', 'HEAD'])
-  git(dir, ['update-ref', 'refs/remotes/origin/main', baseSha])
+  gitText(dir, ['add', '.'])
+  gitText(dir, ['commit', '-m', 'initial'])
+  const baseSha = gitText(dir, ['rev-parse', 'HEAD'])
+  gitText(dir, ['update-ref', 'refs/remotes/origin/main', baseSha])
   writeFileSync(path.join(dir, 'a.txt'), 'two\n')
-  git(dir, ['add', '.'])
-  git(dir, ['commit', '-m', 'second'])
-  const headSha = git(dir, ['rev-parse', 'HEAD'])
+  gitText(dir, ['add', '.'])
+  gitText(dir, ['commit', '-m', 'second'])
+  const headSha = gitText(dir, ['rev-parse', 'HEAD'])
   return { dir, baseSha, headSha }
 }
 
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop(), { recursive: true, force: true })
-  }
-})
+afterEach(() => temps.cleanup())
 
 describe('parsePrePushStdin', () => {
   it('parses valid refs, ignores blank lines, and detects delete-only pushes', () => {
@@ -86,8 +64,8 @@ describe('parsePrePushStdin', () => {
 describe('validatePushedRefs and clean-tree enforcement', () => {
   it('accepts HEAD and annotated tags of HEAD, and rejects other commits including second refs', () => {
     const { dir, baseSha, headSha } = createRepoWithTwoCommits()
-    git(dir, ['tag', '-a', 'v1.0.0', '-m', 'release', headSha])
-    const tagOid = git(dir, ['rev-parse', 'v1.0.0'])
+    gitText(dir, ['tag', '-a', 'v1.0.0', '-m', 'release', headSha])
+    const tagOid = gitText(dir, ['rev-parse', 'v1.0.0'])
 
     const okHead = parsePrePushStdin(`refs/heads/main ${headSha} refs/heads/main ${baseSha}\n`, 40)
     expect(validatePushedRefs(dir, okHead, 'origin', '/tmp/bare.git').headSha).toBe(headSha)
@@ -129,7 +107,7 @@ describe('validatePushedRefs and clean-tree enforcement', () => {
 
   it('rejects staged, unstaged, untracked (even with status.showUntrackedFiles=no), and assume-unchanged files', () => {
     const { dir } = createRepoWithTwoCommits()
-    git(dir, ['config', 'status.showUntrackedFiles', 'no'])
+    gitText(dir, ['config', 'status.showUntrackedFiles', 'no'])
 
     writeFileSync(path.join(dir, 'untracked.txt'), 'hi\n')
     expect(() => validateWorkingTreeClean(dir)).toThrow(/dirty|clean/i)
@@ -137,13 +115,20 @@ describe('validatePushedRefs and clean-tree enforcement', () => {
 
     writeFileSync(path.join(dir, 'a.txt'), 'unstaged\n')
     expect(() => validateWorkingTreeClean(dir)).toThrow(/dirty|clean/i)
-    git(dir, ['add', 'a.txt'])
+    gitText(dir, ['add', 'a.txt'])
     expect(() => validateWorkingTreeClean(dir)).toThrow(/dirty|clean/i)
-    git(dir, ['reset', '--hard', 'HEAD'])
+    gitText(dir, ['reset', '--hard', 'HEAD'])
 
-    git(dir, ['update-index', '--assume-unchanged', 'a.txt'])
+    gitText(dir, ['update-index', '--assume-unchanged', 'a.txt'])
     expect(() => validateWorkingTreeClean(dir)).toThrow(/assume-unchanged/i)
-    git(dir, ['update-index', '--no-assume-unchanged', 'a.txt'])
+    gitText(dir, ['update-index', '--no-assume-unchanged', 'a.txt'])
+
+    gitText(dir, ['update-index', '--skip-worktree', 'a.txt'])
+    expect(() => validateWorkingTreeClean(dir)).not.toThrow()
+    writeFileSync(path.join(dir, 'a.txt'), 'diverged sparse file\n')
+    expect(() => validateWorkingTreeClean(dir)).toThrow(/skip-worktree/i)
+    gitText(dir, ['update-index', '--no-skip-worktree', 'a.txt'])
+    gitText(dir, ['checkout', '--', 'a.txt'])
 
     expect(() => validateWorkingTreeClean(dir)).not.toThrow()
   })

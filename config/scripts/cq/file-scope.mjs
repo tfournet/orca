@@ -116,37 +116,35 @@ function isRegularFileNoFollow(absPath) {
   }
 }
 
-export function listWorkingTreeFiles(repoRoot) {
+function collectStagedWorkingFiles(repoRoot, found) {
   const stagedOut = runGitOrThrow(repoRoot, ['ls-files', '--stage', '-z'])
-  const found = new Set()
   for (const record of stagedOut.split('\0')) {
-    if (!record) {
-      continue
-    }
     const tab = record.indexOf('\t')
     if (tab === -1) {
       continue
     }
     const mode = record.slice(0, tab).split(' ')[0]
     const filePath = record.slice(tab + 1)
-    if (mode !== '120000' && isInScopePath(filePath)) {
-      if (isRegularFileNoFollow(path.join(repoRoot, filePath))) {
-        found.add(filePath)
-      }
+    if (
+      mode !== '120000' &&
+      isInScopePath(filePath) &&
+      isRegularFileNoFollow(path.join(repoRoot, filePath))
+    ) {
+      found.add(filePath)
     }
   }
+}
 
+export function listWorkingTreeFiles(repoRoot) {
+  const found = new Set()
+  collectStagedWorkingFiles(repoRoot, found)
   const othersOut = runGitOrThrow(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z'])
   for (const filePath of othersOut.split('\0')) {
-    if (filePath && isInScopePath(filePath)) {
-      if (isRegularFileNoFollow(path.join(repoRoot, filePath))) {
-        found.add(filePath)
-      }
+    if (isInScopePath(filePath) && isRegularFileNoFollow(path.join(repoRoot, filePath))) {
+      found.add(filePath)
     }
   }
-
-  const sorted = [...found].sort()
-  return filterGeneratedFiles(repoRoot, sorted, null)
+  return filterGeneratedFiles(repoRoot, [...found].sort(), null)
 }
 
 function linkOrCopyFile(srcPath, destPath) {
@@ -155,6 +153,23 @@ function linkOrCopyFile(srcPath, destPath) {
     linkSync(srcPath, destPath)
   } catch {
     copyFileSync(srcPath, destPath)
+  }
+}
+
+function readNextBatchEntry(buffer, offset, entry) {
+  const newline = buffer.indexOf(10, offset)
+  if (newline === -1) {
+    throw new Error(`Truncated git cat-file --batch output for ${entry.path}`)
+  }
+  const header = buffer.subarray(offset, newline).toString('utf8')
+  const size = Number.parseInt(header.split(' ')[2], 10)
+  if (!Number.isSafeInteger(size) || size < 0) {
+    throw new Error(`Unexpected git cat-file header for ${entry.path}: ${header}`)
+  }
+  const contentStart = newline + 1
+  return {
+    content: buffer.subarray(contentStart, contentStart + size),
+    nextOffset: contentStart + size + 1
   }
 }
 
@@ -167,29 +182,16 @@ function writeBatchBlobs(repoRoot, batchEntries, targetDir) {
     windowsHide: true
   })
   if (result.error || result.status !== 0) {
-    throw new Error(
-      `git cat-file --batch failed: ${result.error?.message ?? result.stderr?.toString('utf8') ?? ''}`
-    )
+    const errText = result.error?.message ?? result.stderr?.toString('utf8') ?? ''
+    throw new Error(`git cat-file --batch failed: ${errText}`)
   }
-  const buffer = result.stdout
   let offset = 0
   for (const entry of batchEntries) {
-    const newline = buffer.indexOf(10, offset)
-    if (newline === -1) {
-      throw new Error(`Truncated git cat-file --batch output for ${entry.path}`)
-    }
-    const header = buffer.subarray(offset, newline).toString('utf8')
-    offset = newline + 1
-    const parts = header.split(' ')
-    const size = Number.parseInt(parts[2], 10)
-    if (!Number.isSafeInteger(size) || size < 0) {
-      throw new Error(`Unexpected git cat-file header for ${entry.path}: ${header}`)
-    }
-    const content = buffer.subarray(offset, offset + size)
-    offset += size + 1
+    const parsed = readNextBatchEntry(result.stdout, offset, entry)
+    offset = parsed.nextOffset
     const dest = path.join(targetDir, entry.path)
     mkdirSync(path.dirname(dest), { recursive: true })
-    writeFileSync(dest, content)
+    writeFileSync(dest, parsed.content)
   }
 }
 

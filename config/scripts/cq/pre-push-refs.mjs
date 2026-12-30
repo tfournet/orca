@@ -202,16 +202,22 @@ function findDirectMainRemoteSha(pushedRefs) {
   return null
 }
 
+function verifyCommitRef(repoRoot, ref, errorMessage) {
+  const resolved = runGit(repoRoot, ['rev-parse', '-q', '--verify', `${ref}^{commit}`])
+  if (resolved.error || resolved.status !== 0 || !resolved.stdout.trim()) {
+    throw new Error(errorMessage)
+  }
+  return resolved.stdout.trim()
+}
+
 export function resolveForkBase(repoRoot, headSha, pushedRefs = []) {
   const directRemoteSha = findDirectMainRemoteSha(pushedRefs)
   if (directRemoteSha) {
-    const verify = runGit(repoRoot, ['rev-parse', '-q', '--verify', `${directRemoteSha}^{commit}`])
-    if (verify.error || verify.status !== 0 || !verify.stdout.trim()) {
-      throw new Error(
-        `Remote main commit ${directRemoteSha} is missing locally. Run git fetch before pushing.`
-      )
-    }
-    const remoteCommit = verify.stdout.trim()
+    const remoteCommit = verifyCommitRef(
+      repoRoot,
+      directRemoteSha,
+      `Remote main commit ${directRemoteSha} is missing locally. Run git fetch before pushing.`
+    )
     return {
       baseSha: computeMergeBase(repoRoot, headSha, remoteCommit, remoteCommit),
       forkMainTip: remoteCommit,
@@ -220,13 +226,11 @@ export function resolveForkBase(repoRoot, headSha, pushedRefs = []) {
   }
 
   const baseRef = configuredForkBaseRef(repoRoot)
-  const resolved = runGit(repoRoot, ['rev-parse', '-q', '--verify', `${baseRef}^{commit}`])
-  if (resolved.error || resolved.status !== 0 || !resolved.stdout.trim()) {
-    throw new Error(
-      `Fork base ref ${baseRef} is missing. Fetch origin/main or configure ${FORK_BASE_CONFIG_KEY}.`
-    )
-  }
-  const forkMainTip = resolved.stdout.trim()
+  const forkMainTip = verifyCommitRef(
+    repoRoot,
+    baseRef,
+    `Fork base ref ${baseRef} is missing. Fetch origin/main or configure ${FORK_BASE_CONFIG_KEY}.`
+  )
   return {
     baseSha: computeMergeBase(repoRoot, headSha, forkMainTip, baseRef),
     forkMainTip,

@@ -1,6 +1,4 @@
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseJscpdReport, runDuplicateScan } from './duplicates.mjs'
@@ -10,42 +8,26 @@ import {
   materializeTreeForScan,
   materializeWorkingTreeForScan
 } from './file-scope.mjs'
-import { cleanGitEnv } from './git-commands.mjs'
 import { countSuppressionsInText } from './suppressions.mjs'
+import {
+  createTempTracker,
+  gitText,
+  initTestRepo,
+  OUTER_REPO,
+  OUTER_TOOLS
+} from './test-repo-harness.mjs'
 import { loadPinnedTypeScript, resolveTools } from './tools-runtime.mjs'
 
-const OUTER_REPO = path.resolve(import.meta.dirname, '../../..')
-const OUTER_TOOLS = path.join(OUTER_REPO, '.git', 'cq-tools')
-const tempDirs = []
-
-function makeTempDir(prefix) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
-  tempDirs.push(dir)
-  return dir
-}
-
-function git(cwd, args) {
-  return execFileSync('git', args, {
-    cwd,
-    env: cleanGitEnv(process.env),
-    encoding: 'utf8'
-  }).trim()
-}
+const temps = createTempTracker()
 
 function initFixtureRepo() {
-  const dir = makeTempDir('cq-measure-repo-')
-  git(dir, ['init', '-b', 'main'])
-  git(dir, ['config', 'user.name', 'Test User'])
-  git(dir, ['config', 'user.email', 'test@example.invalid'])
+  const dir = temps.makeDir('cq-measure-repo-')
+  initTestRepo(dir)
   symlinkSync(OUTER_TOOLS, path.join(dir, '.git', 'cq-tools'))
   return dir
 }
 
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop(), { recursive: true, force: true })
-  }
-})
+afterEach(() => temps.cleanup())
 
 describe('file scope', () => {
   it('excludes symlinks, excluded directories, and linguist-generated files', () => {
@@ -59,15 +41,14 @@ describe('file scope', () => {
     writeFileSync(path.join(repo, 'dist', 'bundle.js'), 'export const d = 1\n')
     writeFileSync(path.join(repo, 'coverage', 'cov.js'), 'export const c = 1\n')
     symlinkSync(path.join(repo, 'src', 'real.ts'), path.join(repo, 'src', 'link.ts'))
-    git(repo, ['add', '.'])
-    git(repo, ['commit', '-m', 'seed'])
+    gitText(repo, ['add', '.'])
+    gitText(repo, ['commit', '-m', 'seed'])
 
     const treeFiles = listTreeFiles(repo, 'HEAD').map((entry) => entry.path)
     expect(treeFiles).toEqual(['src/real.ts'])
 
     writeFileSync(path.join(repo, 'src', 'untracked.mjs'), 'export const u = 2\n')
-    const workingFiles = listWorkingTreeFiles(repo)
-    expect(workingFiles).toEqual(['src/real.ts', 'src/untracked.mjs'])
+    expect(listWorkingTreeFiles(repo)).toEqual(['src/real.ts', 'src/untracked.mjs'])
   })
 })
 
@@ -90,22 +71,25 @@ describe('duplicate scan', () => {
     writeFileSync(path.join(repo, '.jscpd.json'), JSON.stringify({ minLines: 999, minTokens: 999 }))
     writeFileSync(path.join(repo, 'src', 'a.ts'), `${block}\n`)
     writeFileSync(path.join(repo, 'src', 'b.ts'), `${block}\n`)
-    git(repo, ['add', '.'])
-    git(repo, ['commit', '-m', 'clones'])
+    gitText(repo, ['add', '.'])
+    gitText(repo, ['commit', '-m', 'clones'])
 
     const tools = resolveTools(repo)
-    const scanDir = makeTempDir('cq-scan-')
-    const outDir = makeTempDir('cq-out-')
+    const scanDir = temps.makeDir('cq-scan-')
+    const outDir = temps.makeDir('cq-out-')
     materializeTreeForScan(repo, 'HEAD', scanDir, true)
     const metrics = runDuplicateScan(scanDir, tools, outDir)
     expect(metrics.clones).toBeGreaterThanOrEqual(1)
     expect(metrics.duplicatedLines).toBeGreaterThanOrEqual(5)
     expect(metrics.duplicatedTokens).toBeGreaterThanOrEqual(40)
 
-    const wtScanDir = makeTempDir('cq-wt-scan-')
+    const wtScanDir = temps.makeDir('cq-wt-scan-')
     materializeWorkingTreeForScan(repo, wtScanDir)
-    const wtMetrics = runDuplicateScan(wtScanDir, tools, outDir)
-    expect(wtMetrics).toEqual(metrics)
+    expect(runDuplicateScan(wtScanDir, tools, outDir)).toEqual(metrics)
+
+    const blobScanDir = temps.makeDir('cq-blob-scan-')
+    materializeTreeForScan(repo, 'HEAD', blobScanDir, false)
+    expect(runDuplicateScan(blobScanDir, tools, outDir)).toEqual(metrics)
   })
 
   it('rejects malformed or incomplete jscpd reports', () => {

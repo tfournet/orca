@@ -42,14 +42,18 @@ export function runGit(cwd, args, extraEnv, input) {
   })
 }
 
+function formatGitFailure(args, result) {
+  const detail = [result.stderr, result.stdout].filter(Boolean).join('').trim()
+  return `git ${args.join(' ')} exited ${result.status}${detail ? `: ${detail}` : ''}`
+}
+
 export function runGitOrThrow(cwd, args, input) {
   const result = runGit(cwd, args, undefined, input)
   if (result.error) {
     throw new Error(`git ${args[0]} failed to start: ${result.error.message}`)
   }
   if (result.status !== 0) {
-    const detail = (result.stderr || result.stdout || '').trim()
-    throw new Error(`git ${args.join(' ')} exited ${result.status}${detail ? `: ${detail}` : ''}`)
+    throw new Error(formatGitFailure(args, result))
   }
   return result.stdout
 }
