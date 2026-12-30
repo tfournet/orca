@@ -409,21 +409,32 @@ function printSummary(label, limits, current, lowered, notes, failures) {
   }
 }
 
-function resolvePushLimits(repoRoot, baseSha, upstream, proposedBaseline, tools) {
-  if (!refHasBaseline(repoRoot, baseSha)) {
+function resolveTrustedBaselineRef(repoRoot, baseSha, forkMainTip) {
+  if (refHasBaseline(repoRoot, baseSha)) {
+    return baseSha
+  }
+  if (forkMainTip && forkMainTip !== baseSha && refHasBaseline(repoRoot, forkMainTip)) {
+    return forkMainTip
+  }
+  return null
+}
+
+function resolvePushLimits(repoRoot, baseSha, forkMainTip, upstream, proposedBaseline, tools) {
+  const trustedRef = resolveTrustedBaselineRef(repoRoot, baseSha, forkMainTip)
+  if (trustedRef === null) {
     return {
       allowedLimits: proposedBaseline,
       baselineLabel: 'initial installation',
       proposalErrors: []
     }
   }
-  const trustedBaseline = readRefBaseline(repoRoot, baseSha)
+  const trustedBaseline = readRefBaseline(repoRoot, trustedRef)
   let allowedLimits = trustedBaseline
-  let baselineLabel = baseSha.slice(0, 10)
+  let baselineLabel = trustedRef.slice(0, 10)
   if (upstream.isUpstreamSync) {
     const expectedMetrics = measureExpectedUpstreamTree(repoRoot, upstream, tools)
     allowedLimits = mergeAllowedLimits(trustedBaseline, expectedMetrics)
-    baselineLabel = `${baseSha.slice(0, 10)} + upstream ${upstream.upstreamCommit.slice(0, 10)}`
+    baselineLabel = `${trustedRef.slice(0, 10)} + upstream ${upstream.upstreamCommit.slice(0, 10)}`
   }
   const proposalErrors = validateProposedBaseline(allowedLimits, proposedBaseline)
   return { allowedLimits, baselineLabel, proposalErrors }
@@ -436,6 +447,7 @@ export async function runPushRatchet(context) {
   const { allowedLimits, baselineLabel, proposalErrors } = resolvePushLimits(
     repoRoot,
     baseSha,
+    forkMainTip,
     upstream,
     proposedBaseline,
     tools
@@ -555,14 +567,16 @@ function runAcceptUpstream(repoRoot, tools) {
   const expectedMetrics = measureExpectedUpstreamTree(repoRoot, upstream, tools)
   const currentMetrics = measureTree({ repoRoot, treeRef: null, tools })
 
-  const trustedBaseline = refHasBaseline(repoRoot, baseSha)
-    ? readRefBaseline(repoRoot, baseSha)
-    : buildBaselineObject({
-        commit: baseSha,
-        duplicates: expectedMetrics.duplicates,
-        suppressions: expectedMetrics.suppressions,
-        crapEntries: expectedMetrics.crapEntries
-      })
+  const trustedRef = resolveTrustedBaselineRef(repoRoot, baseSha, forkMainTip)
+  const trustedBaseline =
+    trustedRef !== null
+      ? readRefBaseline(repoRoot, trustedRef)
+      : buildBaselineObject({
+          commit: baseSha,
+          duplicates: expectedMetrics.duplicates,
+          suppressions: expectedMetrics.suppressions,
+          crapEntries: expectedMetrics.crapEntries
+        })
   const allowedLimits = mergeAllowedLimits(trustedBaseline, expectedMetrics)
 
   const cappedDuplicates = {

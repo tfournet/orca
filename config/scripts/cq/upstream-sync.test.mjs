@@ -1,6 +1,7 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { BASELINE_PATH } from './settings.mjs'
 import {
   copyGuardrailsIntoRepo,
   createTempTracker,
@@ -96,6 +97,24 @@ describe('upstream synchronization (A13)', () => {
     gitText(repo, ['checkout', '-b', 'rebased-sync'])
     gitText(repo, ['rebase', upstreamMainSha])
     acceptAndPushSyncBranch(repo, 'rebased-sync', 'accept rebased upstream baseline')
+  })
+
+  it('rejects a baseline raised alongside a rebase when fork main already has a baseline', () => {
+    const { repo, upstreamMainSha } = seedUpstreamSyncFixture()
+    gitText(repo, ['checkout', '-b', 'rebased-tamper'])
+    gitText(repo, ['rebase', upstreamMainSha])
+    const baselinePath = path.join(repo, BASELINE_PATH)
+    const tampered = JSON.parse(readFileSync(baselinePath, 'utf8'))
+    tampered.suppressions.total = 999
+    writeFileSync(baselinePath, `${JSON.stringify(tampered, null, 2)}\n`)
+    gitText(repo, ['add', BASELINE_PATH])
+    gitText(repo, ['commit', '-m', 'raise baseline alongside rebase'])
+
+    const pushRes = gitRun(repo, ['push', '-u', 'origin', 'rebased-tamper'])
+    expect(pushRes.status).not.toBe(0)
+    expect(`${pushRes.stderr}\n${pushRes.stdout}`).toMatch(
+      /Proposed baseline raises suppressions\.total: 999/
+    )
   })
 
   it('checks fork conflict resolutions instead of exempting conflicted files', () => {
