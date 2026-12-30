@@ -5,60 +5,12 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { toPosix } from './file-scope.mjs'
 import { classifyTestRunner } from './test-selection.mjs'
+import { resolveTestRunnerSpec } from './test-runner-routing.mjs'
 import { loadCoverageConverters } from './tools-runtime.mjs'
 
 const PRELOAD_URL = pathToFileURL(path.join(import.meta.dirname, 'v8-coverage-preload.mjs')).href
 const INLINE_MAP_PATTERN = /\/\/# sourceMappingURL=data:application\/json;[^,]*,([A-Za-z0-9+/=]+)/
 const V8_PID_PATTERN = /^coverage-(\d+)-/
-
-function buildRunnerSpec(repoRoot, area, packageDir, files) {
-  if (area === 'mobile') {
-    const vitestBin = path.join(repoRoot, 'mobile', 'node_modules', 'vitest', 'vitest.mjs')
-    if (!existsSync(vitestBin)) {
-      throw new Error(
-        'Mobile test dependencies are missing. Install them with: pnpm --dir mobile install'
-      )
-    }
-    return {
-      cwd: path.join(repoRoot, 'mobile'),
-      args: [
-        vitestBin,
-        'run',
-        '--maxWorkers=2',
-        ...files.map((file) => file.replace(/^mobile\//, ''))
-      ]
-    }
-  }
-
-  if (area === 'cloud') {
-    const pkgAbs = path.join(repoRoot, packageDir)
-    const vitestBin = path.join(repoRoot, 'cloud', 'node_modules', 'vitest', 'vitest.mjs')
-    if (!existsSync(vitestBin)) {
-      throw new Error(
-        'Cloud test dependencies are missing. Install them with: pnpm --dir cloud install'
-      )
-    }
-    const relFiles = files.map((file) => path.posix.relative(packageDir, file))
-    return {
-      cwd: pkgAbs,
-      args: [vitestBin, 'run', '--maxWorkers=2', ...relFiles]
-    }
-  }
-
-  if (area === 'root' || area === 'guardrail') {
-    const vitestBin = path.join(repoRoot, 'node_modules', 'vitest', 'vitest.mjs')
-    const configPath = path.join(repoRoot, 'config', 'vitest.config.ts')
-    return {
-      cwd: repoRoot,
-      args: [vitestBin, 'run', '--config', configPath, '--maxWorkers=2', ...files]
-    }
-  }
-
-  return {
-    cwd: repoRoot,
-    args: ['--test', ...files]
-  }
-}
 
 function groupTestsByRunner(repoRoot, testFiles) {
   const groups = new Map()
@@ -245,22 +197,52 @@ async function convertCoverageForTargets(repoRoot, v8Dir, metaDir, targetFiles, 
   return coverageByFile
 }
 
-function executeRunnerGroup(repoRoot, group, env, allowTestFailure) {
-  const spec = buildRunnerSpec(repoRoot, group.area, group.packageDir, group.files)
-  const run = spawnSync(process.execPath, spec.args, {
-    cwd: spec.cwd,
+function stepKey(step) {
+  return JSON.stringify([step.cwd, step.command, step.args])
+}
+
+function outputTail(result) {
+  return `${result.stderr || ''}\n${result.stdout || ''}`.trim().split('\n').slice(-30).join('\n')
+}
+
+function spawnStep(step, env) {
+  const run = spawnSync(step.command, step.args, {
+    cwd: step.cwd,
     env,
+    shell: step.shell,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true
   })
   if (run.error) {
-    throw new Error(`Coverage test run failed to start: ${run.error.message}`)
+    throw new Error(`Test runner step failed to start: ${run.error.message}`)
   }
+  return run
+}
+
+function runPreparationSteps(steps, env) {
+  const done = new Set()
+  for (const step of steps) {
+    if (done.has(stepKey(step))) {
+      continue
+    }
+    done.add(stepKey(step))
+    const run = spawnStep(step, env)
+    if (run.signal || run.status !== 0) {
+      throw new Error(
+        `Test preparation "${step.args.at(-1)}" exited with ${run.status ?? run.signal}:\n${outputTail(run)}`
+      )
+    }
+  }
+}
+
+function executeRunnerGroup(step, env, allowTestFailure) {
+  const run = spawnStep(step, env)
   const failed = Boolean(run.signal) || run.status !== 0
   if (!allowTestFailure && failed) {
-    const tail = `${run.stderr || ''}\n${run.stdout || ''}`.trim().split('\n').slice(-30).join('\n')
-    throw new Error(`Coverage test run exited with ${run.status ?? run.signal}:\n${tail}`)
+    throw new Error(
+      `Coverage test run exited with ${run.status ?? run.signal}:\n${outputTail(run)}`
+    )
   }
 }
 
@@ -277,7 +259,6 @@ export async function collectCoverageForFiles(params) {
   mkdirSync(metaDir, { recursive: true })
 
   try {
-    const groups = groupTestsByRunner(repoRoot, testFiles)
     const existingNodeOptions = process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ''
     const env = {
       ...process.env,
@@ -288,9 +269,15 @@ export async function collectCoverageForFiles(params) {
       ORCA_BACKGROUND_LAUNCH: '1',
       ORCA_VITEST_ISOLATE_EVERY_FILE: '1'
     }
-
-    for (const group of groups) {
-      executeRunnerGroup(repoRoot, group, env, allowTestFailure)
+    const specs = groupTestsByRunner(repoRoot, testFiles).map((group) =>
+      resolveTestRunnerSpec(repoRoot, group, { coverage: true })
+    )
+    runPreparationSteps(
+      specs.flatMap((spec) => spec.prepare),
+      env
+    )
+    for (const spec of specs) {
+      executeRunnerGroup(spec.run, env, allowTestFailure)
     }
 
     return await convertCoverageForTargets(repoRoot, v8Dir, metaDir, targetFiles, tools)

@@ -34,6 +34,20 @@ Pinned tools (`jscpd@5.4.3`, `c8@12.0.0`, `typescript@6.0.3`) are declared in `c
   ```
 - **Upstream protection**: pushes targeting `github.com/stablyai/orca` are refused automatically.
 
+## Test Runner Routing
+
+`test-runner-routing.mjs` is the single definition of how selected tests run per area, shared by the pre-push guardrail tests and CRAP coverage collection:
+
+| Area                 | Preparation                                                          | Runner                                                                                                                                        |
+| -------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config/`, root      | build workspace packages when stale (`build-workspace-packages.mjs`) | coverage: Node Vitest with `run --config config/vitest.config.ts`; pass/fail: the repository wrapper `run-vitest.mjs` with the same arguments |
+| `config/scripts/cq/` | none                                                                 | the documented guardrail command above                                                                                                        |
+| `mobile/`            | none                                                                 | mobile's own Vitest and configuration                                                                                                         |
+| `cloud/`             | the nearest package's `pretest` script once per state                | that package's `test` script with explicit file selectors and `--maxWorkers=2`                                                                |
+| other                | none                                                                 | `node --test`                                                                                                                                 |
+
+Every run uses at most 2 workers and explicit test files. Coverage runs under Node because Bun workers write no V8 coverage; a test that ran but produced no coverage data fails the check. Missing mobile or cloud dependencies fail with the matching `pnpm --dir <area> install` command.
+
 ## Upstream Synchronization
 
 When syncing commits from a local remote whose URL is `https://github.com/stablyai/orca.git`:

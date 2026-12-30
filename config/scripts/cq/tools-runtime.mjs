@@ -8,6 +8,13 @@ export function toolsInstallDir(cwd) {
   return path.join(resolveGitCommonDir(cwd), 'cq-tools')
 }
 
+export function pnpmInvocation() {
+  return {
+    command: process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+    shell: process.platform === 'win32'
+  }
+}
+
 function readPackageVersion(pkgJsonPath) {
   if (!existsSync(pkgJsonPath)) {
     return null

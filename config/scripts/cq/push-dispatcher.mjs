@@ -16,6 +16,7 @@ import {
   validatePushedRefs
 } from './pre-push-refs.mjs'
 import { GUARDRAIL_DIR, HOOKS_DIR } from './settings.mjs'
+import { resolveTestRunnerSpec } from './test-runner-routing.mjs'
 import { resolveTools } from './tools-runtime.mjs'
 import { acquireWorktreeLock } from './worktree-lock.mjs'
 
@@ -94,29 +95,19 @@ function guardrailTestFilesInRepo(repoRoot) {
   return listed.stdout.split('\0').filter(Boolean)
 }
 
-function resolveGuardrailRunnerPaths(repoRoot) {
-  const vitestBin = path.join(repoRoot, 'node_modules', 'vitest', 'vitest.mjs')
-  const configPath = path.join(repoRoot, 'config', 'vitest.config.ts')
-  if (!existsSync(vitestBin) || !existsSync(configPath)) {
-    throw new Error(
-      'Guardrail files changed, but root Vitest runner is missing. Run pnpm install first.'
-    )
-  }
-  return { vitestBin, configPath }
-}
-
 function defaultRunGuardrailTests(repoRoot, testFiles) {
-  const { vitestBin, configPath } = resolveGuardrailRunnerPaths(repoRoot)
-  const result = spawnSync(
-    process.execPath,
-    [vitestBin, 'run', '--config', configPath, '--maxWorkers=2', ...testFiles],
-    {
-      cwd: repoRoot,
-      env: { ...process.env, ORCA_VITEST_ISOLATE_EVERY_FILE: '1' },
-      stdio: 'inherit',
-      windowsHide: true
-    }
-  )
+  const { run } = resolveTestRunnerSpec(repoRoot, {
+    area: 'guardrail',
+    packageDir: '.',
+    files: testFiles
+  })
+  const result = spawnSync(run.command, run.args, {
+    cwd: run.cwd,
+    shell: run.shell,
+    env: { ...process.env, ORCA_VITEST_ISOLATE_EVERY_FILE: '1' },
+    stdio: 'inherit',
+    windowsHide: true
+  })
   if (result.status !== 0) {
     throw new Error(`Guardrail tests failed with status ${result.status ?? result.signal}`)
   }
