@@ -278,9 +278,10 @@ export async function collectCoverageForFiles(params) {
         resolveTestRunnerSpec(repoRoot, group, { coverage: true })
       )
     )
+    // Only the test run is instrumented, so preparation output cannot satisfy the missing-coverage check.
     runPreparationSteps(
       specs.flatMap((spec) => spec.prepare),
-      env
+      process.env
     )
     for (const spec of specs) {
       executeRunnerGroup(spec.run, env, allowTestFailure)

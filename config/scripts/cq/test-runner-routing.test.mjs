@@ -127,6 +127,51 @@ describe('runner routing (root build, cloud package runner)', () => {
     )
   })
 
+  it('does not let preparation coverage satisfy the missing-coverage check', async () => {
+    const repo = initFixtureRepo('cq-route-coverage-')
+    copyPnpmCliInvocationIntoRepo(repo)
+    const relayDir = path.join(repo, 'cloud', 'apps', 'relay')
+    mkdirSync(path.join(repo, 'cloud', 'node_modules'), { recursive: true })
+    writeFile(
+      path.join(repo, 'cloud', 'package.json'),
+      JSON.stringify({ name: 'orca-cloud', private: true })
+    )
+    writeFile(
+      path.join(relayDir, 'package.json'),
+      JSON.stringify({
+        name: '@orca-cloud/relay',
+        scripts: { pretest: 'node pretest.mjs', test: 'no-node-process-here' }
+      })
+    )
+    writeFile(path.join(relayDir, 'pretest.mjs'), '')
+    writeFile(path.join(relayDir, 'src', 'a.ts'), SCORE_SOURCE)
+    writeFile(path.join(relayDir, 'src', 'a.test.ts'), SCORE_TEST.replace('./score.mjs', './a.ts'))
+    const fakeBin = path.join(repo, 'fake-bin')
+    // Only the preparation step is a Node process; the test step writes no V8 coverage.
+    writeExecutableFile(
+      path.join(fakeBin, 'pnpm'),
+      [
+        '#!/bin/sh',
+        'case " $* " in',
+        '  *" run pretest "*) exec node pretest.mjs ;;',
+        '  *" run test "*) exit 0 ;;',
+        'esac',
+        ''
+      ].join('\n')
+    )
+
+    await expect(
+      withFakePnpmOnPath(fakeBin, () =>
+        collectCoverageForFiles({
+          repoRoot: repo,
+          tools: resolveTools(repo),
+          testFiles: ['cloud/apps/relay/src/a.test.ts'],
+          targetFiles: ['cloud/apps/relay/src/a.ts']
+        })
+      )
+    ).rejects.toThrow(/produced no V8 coverage data/)
+  })
+
   it('prepares and runs cloud tests through the nearest package test script with explicit selectors', async () => {
     const repo = initFixtureRepo('cq-route-cloud-')
     const relayDir = path.join(repo, 'cloud', 'apps', 'relay')
