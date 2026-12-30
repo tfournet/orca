@@ -9,6 +9,7 @@ import {
   gitText,
   OUTER_TOOLS,
   removePnpmCliInvocationFromRepo,
+  withNpmExecpath,
   withFakePnpmOnPath,
   writeExecutableFile
 } from './test-repo-harness.mjs'
@@ -238,18 +239,7 @@ describe('runner routing (root build, cloud package runner)', () => {
     const cliRecord = path.join(repo, 'cli-record.txt')
     const fakeCli = path.join(repo, 'fake-pnpm-cli.mjs')
     writeFile(fakeCli, argvRecorder(cliRecord))
-    const { npm_execpath } = process.env
-    process.env.npm_execpath = fakeCli
-    let spec
-    try {
-      spec = await resolveTestRunnerSpec(repo, group)
-    } finally {
-      if (npm_execpath === undefined) {
-        delete process.env.npm_execpath
-      } else {
-        process.env.npm_execpath = npm_execpath
-      }
-    }
+    const spec = await withNpmExecpath(fakeCli, () => resolveTestRunnerSpec(repo, group))
     expect(spec.run).toEqual({
       cwd: path.join(repo, 'cloud', 'apps', 'relay'),
       command: process.execPath,

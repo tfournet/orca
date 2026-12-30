@@ -7,7 +7,8 @@ import {
   copyPnpmCliInvocationIntoRepo,
   createTempTracker,
   gitText,
-  OUTER_TOOLS
+  OUTER_TOOLS,
+  withNpmExecpath
 } from './test-repo-harness.mjs'
 import { loadPnpmInvocation, resolveTools } from './tools-runtime.mjs'
 
@@ -27,21 +28,14 @@ describe('pnpm invocation', () => {
     await expect(loadPnpmInvocation(repo)).rejects.toThrow(/pnpm-cli-invocation\.mjs/)
     copyPnpmCliInvocationIntoRepo(repo)
 
-    const { npm_execpath } = process.env
-    process.env.npm_execpath = '/elsewhere/pnpm/dist/pnpm.cjs'
-    try {
-      expect(await loadPnpmInvocation(repo)).toEqual({
-        command: process.execPath,
-        prefixArgs: ['/elsewhere/pnpm/dist/pnpm.cjs'],
-        shell: false
-      })
-    } finally {
-      if (npm_execpath === undefined) {
-        delete process.env.npm_execpath
-      } else {
-        process.env.npm_execpath = npm_execpath
-      }
-    }
+    const awaited = await withNpmExecpath('/elsewhere/pnpm/dist/pnpm.cjs', () =>
+      loadPnpmInvocation(repo)
+    )
+    expect(awaited).toEqual({
+      command: process.execPath,
+      prefixArgs: ['/elsewhere/pnpm/dist/pnpm.cjs'],
+      shell: false
+    })
 
     const pnpmHome = path.win32.join(repo, 'pnpm-home')
     expect(

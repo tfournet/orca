@@ -70,11 +70,11 @@ export async function withPathDir(dir, run) {
   }
 }
 
-export async function withFakePnpmOnPath(dir, run) {
+export async function withNpmExecpath(value, run) {
   const { npm_execpath } = process.env
-  process.env.npm_execpath = ''
+  process.env.npm_execpath = value
   try {
-    return await withPathDir(dir, run)
+    return await run()
   } finally {
     if (npm_execpath === undefined) {
       delete process.env.npm_execpath
@@ -82,6 +82,10 @@ export async function withFakePnpmOnPath(dir, run) {
       process.env.npm_execpath = npm_execpath
     }
   }
+}
+
+export async function withFakePnpmOnPath(dir, run) {
+  return withPathDir(dir, () => withNpmExecpath('', run))
 }
 
 const PNPM_CLI_RESOLVER = path.join(
