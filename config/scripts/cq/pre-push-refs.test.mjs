@@ -82,26 +82,20 @@ describe('validatePushedRefs and clean-tree enforcement', () => {
     )
   })
 
-  it('rejects pushes targeting upstream stablyai/orca without printing credentials', () => {
+  it('rejects pushes targeting upstream stablyai/orca, including trailing-slash URLs, without printing credentials', () => {
     const { dir, baseSha, headSha } = createRepoWithTwoCommits()
     const parsed = parsePrePushStdin(`refs/heads/main ${headSha} refs/heads/main ${baseSha}\n`, 40)
-    expect(() =>
-      validatePushedRefs(
-        dir,
-        parsed,
-        'upstream',
-        'https://user:super-secret@github.com/stablyai/orca.git'
-      )
-    ).toThrow(/stablyai\/orca/i)
-    try {
-      validatePushedRefs(
-        dir,
-        parsed,
-        'upstream',
-        'https://user:super-secret@github.com/stablyai/orca.git'
-      )
-    } catch (error) {
-      expect(error.message).not.toContain('super-secret')
+    for (const remoteUrl of [
+      'https://user:super-secret@github.com/stablyai/orca.git',
+      'https://user:super-secret@github.com/stablyai/orca/',
+      'ssh://git@github.com/stablyai/orca/'
+    ]) {
+      expect(() => validatePushedRefs(dir, parsed, 'upstream', remoteUrl)).toThrow(/stablyai\/orca/i)
+      try {
+        validatePushedRefs(dir, parsed, 'upstream', remoteUrl)
+      } catch (error) {
+        expect(error.message).not.toContain('super-secret')
+      }
     }
   })
 

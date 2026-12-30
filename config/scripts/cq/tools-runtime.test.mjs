@@ -17,12 +17,18 @@ function initTempRepo() {
 afterEach(() => temps.cleanup())
 
 describe('git URL classification and environment hygiene', () => {
-  it('identifies upstream repository URLs across schemes without leaking credentials', () => {
+  it('identifies upstream repository URLs across schemes and path suffixes without leaking credentials', () => {
     expect(isUpstreamUrl('https://github.com/stablyai/orca.git')).toBe(true)
     expect(isUpstreamUrl('https://user:secret-token@github.com/stablyai/orca.git')).toBe(true)
     expect(isUpstreamUrl('git@github.com:stablyai/orca.git')).toBe(true)
     expect(isUpstreamUrl('ssh://git@github.com/StablyAI/Orca')).toBe(true)
+    for (const suffix of ['/', '.git/', '//', '.git//']) {
+      expect(isUpstreamUrl(`https://github.com/stablyai/orca${suffix}`)).toBe(true)
+      expect(isUpstreamUrl(`ssh://git@github.com/stablyai/orca${suffix}`)).toBe(true)
+      expect(isUpstreamUrl(`git@github.com:stablyai/orca${suffix}`)).toBe(true)
+    }
     expect(isUpstreamUrl('https://github.com/example-fork/orca.git')).toBe(false)
+    expect(isUpstreamUrl('https://github.com/example-fork/orca/')).toBe(false)
     expect(isUpstreamUrl('/tmp/local-bare.git')).toBe(false)
     expect(sanitizeUrl('https://user:secret-token@github.com/stablyai/orca.git')).toBe(
       'https://github.com/stablyai/orca.git'

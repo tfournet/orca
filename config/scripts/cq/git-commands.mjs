@@ -89,6 +89,14 @@ export function resolveObjectHashLength(cwd) {
   throw new Error(`unsupported git object format: ${format}`)
 }
 
+function normalizeRepoPath(rawPath) {
+  return rawPath
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '')
+    .toLowerCase()
+}
+
 function parseRemoteSlug(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') {
     return null
@@ -96,21 +104,11 @@ function parseRemoteSlug(rawUrl) {
   const trimmed = rawUrl.trim()
   const scpMatch = /^(?:[^@\s]+@)?([^:/\s]+):(.+)$/.exec(trimmed)
   if (scpMatch && !trimmed.includes('://')) {
-    const host = scpMatch[1].toLowerCase()
-    const repoPath = scpMatch[2]
-      .replace(/^\/+/, '')
-      .replace(/\.git$/i, '')
-      .toLowerCase()
-    return `${host}/${repoPath}`
+    return `${scpMatch[1].toLowerCase()}/${normalizeRepoPath(scpMatch[2])}`
   }
   try {
     const parsed = new URL(trimmed)
-    const host = parsed.hostname.toLowerCase()
-    const repoPath = parsed.pathname
-      .replace(/^\/+/, '')
-      .replace(/\.git$/i, '')
-      .toLowerCase()
-    return `${host}/${repoPath}`
+    return `${parsed.hostname.toLowerCase()}/${normalizeRepoPath(parsed.pathname)}`
   } catch {
     return null
   }
